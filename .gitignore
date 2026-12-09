@@ -1,0 +1,18 @@
+# Build artifacts (Rust & C/C++)
+target/
+build/
+cmake-build-*/
+*.o
+*.a
+*.so
+compile_commands.json
+.cache/
+
+# Graphify & local scratch
+graphify-out/
+
+# Editor & OS files
+.DS_Store
+*.swp
+*.swo
+*~
