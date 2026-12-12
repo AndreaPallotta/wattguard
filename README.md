@@ -1,13 +1,33 @@
 # wattguard
 
-An adaptive Linux laptop resource, thermal, and build governor.
+An adaptive Linux laptop resource, thermal, and build governor—built as a **hybrid C Linux Kernel Module (Ring 0) + C++20 Userspace Daemon (Ring 3)**.
 
-`wattguard` watches real-time Linux kernel signals—power state (`AC`/`Battery`), Pressure Stall Information (`/proc/pressure`), thermal zones, and active workloads (compilers, VMs, browsers)—and dynamically adjusts `cgroups v2` weights, CPU/IO limits, and system power profiles so builds fly on AC and battery lasts when unplugged.
+```
+┌──────────────────────────────────────────────────────────────────────┐
+│ Ring 3 — Userspace (C++20 + CMake/Ninja)                             │
+│  wattguard / wattguardd                                              │
+│   ├── Telemetry readers: /sys/class/power_supply, hwmon, /proc/psi   │
+│   ├── epoll reactor: /dev/wattguard + udev netlink + PSI triggers    │
+│   ├── TOML Policy Engine (hysteresis, dry-run, explain)              │
+│   └── Actuators: cgroups v2 + D-Bus power-profiles-daemon            │
+└──────────────────────────▲──────────────────────────┬────────────────┘
+              read/poll/ioctl (/dev/wattguard)        │ sysfs / cgroupfs / D-Bus
+┌──────────────────────────┴──────────────────────────▼────────────────┐
+│ Ring 0 — Linux Kernel (C + Kbuild, tested safely in virtme-ng KVM)   │
+│  kmod/wattguard_kmod.ko                                              │
+│   ├── Kernel tracepoints (sched_process_exec / sched_process_exit)   │
+│   ├── Spinlock-protected ring buffer + wait_queue                    │
+│   └── Character device (/dev/wattguard) + ioctl / sysfs              │
+└──────────────────────────────────────────────────────────────────────┘
+```
 
-## Goals
-- **Real daily utility:** Built for and tested on a real EndeavourOS / KDE Plasma laptop.
-- **Zero-magic Linux internals:** Directly uses Linux kernel interfaces (`/sys/class/power_supply`, `/sys/class/thermal`, `/proc/pressure`, `udev` netlink, `cgroups v2`, D-Bus, and eventually `cn_proc` / eBPF).
-- **Clean, reproducible engineering:** Written from scratch as a learning project in low-level Linux systems programming.
+## Quick Commands
+```bash
+make help        # Show all build, test, and kmod targets
+make test        # Build C++20 userspace (ASan/UBSan) and run CTest
+make kmod        # Build kmod/wattguard_kmod.ko + compile_commands.json (via bear)
+make kmod-test   # Safely load, check dmesg, and unload wattguard_kmod.ko inside KVM (vng -r)
+```
 
 ## Roadmap
-See [ROADMAP.md](./ROADMAP.md) and the repository's **GitHub Milestones & Issues** for the full breakdown from Milestone 1 (Telemetry Reader) through Milestone 5 (Daemon, Rules Engine & Packaging).
+See [ROADMAP.md](./ROADMAP.md) and the repository's **GitHub Milestones & Issues** (`gh issue list`).

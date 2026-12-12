@@ -1,13 +1,24 @@
-# Build artifacts (Rust & C/C++)
-target/
+# Build artifacts (C++ / CMake)
 build/
 build-release/
 cmake-build-*/
+compile_commands.json
+.cache/
+
+# Linux Kernel Module (Kbuild) artifacts
+*.ko
+*.mod
+*.mod.c
+*.mod.o
 *.o
 *.a
 *.so
-compile_commands.json
-.cache/
+*.cmd
+.*.cmd
+Module.symvers
+modules.order
+.tmp_versions/
+kmod/.cache/
 
 # Graphify & local scratch
 graphify-out/
