@@ -1,0 +1,63 @@
+cmake_minimum_required(VERSION 3.24)
+
+project(
+  wattguard
+  VERSION 0.1.0
+  DESCRIPTION "Adaptive Linux laptop resource, thermal, and build governor"
+  LANGUAGES CXX
+)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(WATTGUARD_ENABLE_SANITIZERS "Enable ASan and UBSan in Debug builds" ON)
+option(WATTGUARD_BUILD_TESTS "Build unit tests" ON)
+
+# Target-scoped compiler warnings (applied privately to our targets)
+add_library(wattguard_warnings INTERFACE)
+target_compile_options(
+  wattguard_warnings
+  INTERFACE
+    -Wall
+    -Wextra
+    -Wpedantic
+    -Wshadow
+    -Wconversion
+    -Wsign-conversion
+    -Wnon-virtual-dtor
+    -Woverloaded-virtual
+)
+
+if(WATTGUARD_ENABLE_SANITIZERS AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+  target_compile_options(wattguard_warnings INTERFACE -fsanitize=address,undefined -fno-omit-frame-pointer)
+  target_link_options(wattguard_warnings INTERFACE -fsanitize=address,undefined)
+endif()
+
+# Core library (reused by both the CLI binary and unit tests)
+add_library(wattguard_core STATIC
+  src/version.cpp
+)
+target_include_directories(wattguard_core PUBLIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/include"
+)
+target_link_libraries(wattguard_core PRIVATE wattguard_warnings)
+
+# Main executable
+add_executable(wattguard
+  src/main.cpp
+)
+target_link_libraries(wattguard PRIVATE wattguard_core wattguard_warnings)
+
+# Tests (CTest)
+if(WATTGUARD_BUILD_TESTS)
+  enable_testing()
+
+  add_executable(smoke_test
+    tests/smoke_test.cpp
+  )
+  target_link_libraries(smoke_test PRIVATE wattguard_core wattguard_warnings)
+
+  add_test(NAME smoke_test COMMAND smoke_test)
+endif()
