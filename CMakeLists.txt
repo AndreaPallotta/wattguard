@@ -92,4 +92,17 @@ if(WATTGUARD_BUILD_TESTS)
   target_link_libraries(cli_test PRIVATE wattguard_core wattguard_warnings)
 
   add_test(NAME cli_test COMMAND cli_test)
+
+  add_executable(kmod_uapi_test
+    tests/kmod_uapi_test.cpp
+  )
+  target_link_libraries(kmod_uapi_test PRIVATE wattguard_core wattguard_warnings)
+
+  add_test(NAME kmod_uapi_test COMMAND kmod_uapi_test)
+
+  # Executed inside KVM (make kmod-test / vng -r) rather than host CTest
+  add_executable(kmod_smoke_test
+    tests/kmod_smoke_test.cpp
+  )
+  target_link_libraries(kmod_smoke_test PRIVATE wattguard_core wattguard_warnings)
 endif()

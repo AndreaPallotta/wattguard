@@ -29,8 +29,8 @@ format: ## Format all C++ headers and source files with clang-format
 kmod: ## Build kmod/wattguard_kmod.ko and generate kmod/compile_commands.json (via bear)
 	cd kmod && $(MAKE) clean && bear -- $(MAKE)
 
-kmod-test: kmod ## Safely load, inspect dmesg, and unload wattguard_kmod.ko inside KVM (vng -r)
-	vng -r -- bash -c 'set -euo pipefail; insmod kmod/wattguard_kmod.ko; lsmod | grep wattguard_kmod; rmmod wattguard_kmod; dmesg | grep wattguard_kmod'
+kmod-test: kmod build ## Safely load, test /dev/wattguard, inspect dmesg, and unload wattguard_kmod.ko inside KVM (vng -r)
+	vng -r -- bash -c 'set -euo pipefail; trap "rmmod wattguard_kmod 2>/dev/null || true" EXIT; insmod kmod/wattguard_kmod.ko; lsmod | grep -q "^wattguard_kmod "; test -c /dev/wattguard; ./build/kmod_smoke_test; rmmod wattguard_kmod; trap - EXIT; dmesg | grep wattguard_kmod; ! dmesg | grep -qE "Oops|BUG:|WARNING:|Call Trace"'
 
 kmod-clean: ## Clean kernel module build artifacts
 	cd kmod && $(MAKE) clean && rm -f compile_commands.json
