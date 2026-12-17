@@ -107,35 +107,37 @@ static bool wg_ring_pop(struct wg_proc_event *out)
 static void wg_probe_sched_exec(void *data, struct task_struct *p,
 				pid_t old_pid, struct linux_binprm *bprm)
 {
-	struct wg_proc_event ev = { 0 };
+	struct wg_proc_event ev;
 
 	(void)data;
 	(void)old_pid;
 	(void)bprm;
 
+	memset(&ev, 0, sizeof(ev));
 	ev.timestamp_ns = ktime_get_boottime_ns();
 	ev.pid = (u32)task_pid_nr(p);
 	ev.tgid = (u32)task_tgid_nr(p);
 	ev.event_type = WG_EVENT_EXEC;
 	ev.reserved = 0;
-	strscpy(ev.comm, p->comm, sizeof(ev.comm));
+	get_task_comm(ev.comm, p);
 	wg_ring_push(&ev);
 }
 
 static void wg_probe_sched_exit(void *data, struct task_struct *p,
 				bool group_dead)
 {
-	struct wg_proc_event ev = { 0 };
+	struct wg_proc_event ev;
 
 	(void)data;
 	(void)group_dead;
 
+	memset(&ev, 0, sizeof(ev));
 	ev.timestamp_ns = ktime_get_boottime_ns();
 	ev.pid = (u32)task_pid_nr(p);
 	ev.tgid = (u32)task_tgid_nr(p);
 	ev.event_type = WG_EVENT_EXIT;
 	ev.reserved = 0;
-	strscpy(ev.comm, p->comm, sizeof(ev.comm));
+	get_task_comm(ev.comm, p);
 	wg_ring_push(&ev);
 }
 
@@ -171,10 +173,11 @@ static int wattguard_release(struct inode *inode, struct file *file)
 static ssize_t wattguard_read(struct file *file, char __user *buf, size_t count,
 			      loff_t *ppos)
 {
-	struct wg_proc_event ev = { 0 };
+	struct wg_proc_event ev;
 	int ret;
 
 	(void)ppos;
+	memset(&ev, 0, sizeof(ev));
 
 	if (count < sizeof(ev))
 		return -EINVAL;
@@ -214,7 +217,9 @@ static long wattguard_ioctl(struct file *file, unsigned int cmd,
 
 	switch (cmd) {
 	case WG_IOC_GET_STATS: {
-		struct wg_kmod_stats stats = { 0 };
+		struct wg_kmod_stats stats;
+
+		memset(&stats, 0, sizeof(stats));
 
 		stats.abi_version = WG_KMOD_ABI_VERSION;
 		stats.active_opens = (u32)atomic_read(&wg_active_opens);
