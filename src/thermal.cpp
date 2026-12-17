@@ -1,9 +1,14 @@
 #include "wattguard/thermal.hpp"
 
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <algorithm>
+#include <array>
+#include <cerrno>
 #include <charconv>
 #include <cstdint>
-#include <fstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -16,6 +21,27 @@ constexpr std::int64_t kMinValidMillidegrees = -273150;
 constexpr std::int64_t kMaxValidMillidegrees = 1000000;
 constexpr double kMillidegreesPerCelsius = 1000.0;
 
+constexpr std::size_t kMaxSysfsLineBytes = 256;
+
+class ScopedFd {
+public:
+  explicit ScopedFd(int fd) noexcept : fd_(fd) {}
+  ~ScopedFd() {
+    if (fd_ >= 0) {
+      ::close(fd_);
+    }
+  }
+  ScopedFd(const ScopedFd &) = delete;
+  ScopedFd &operator=(const ScopedFd &) = delete;
+
+  int get() const noexcept {
+    return fd_;
+  }
+
+private:
+  int fd_ = -1;
+};
+
 std::string_view trim_ascii(std::string_view text) noexcept {
   constexpr std::string_view kWhitespace = " \t\r\n";
   const auto first = text.find_first_not_of(kWhitespace);
@@ -27,22 +53,39 @@ std::string_view trim_ascii(std::string_view text) noexcept {
 }
 
 std::optional<std::string> read_trimmed_line(const std::filesystem::path &path) {
-  std::error_code ec;
-  if (std::filesystem::is_directory(path, ec) || ec) {
+  const ScopedFd fd(::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+  if (fd.get() < 0) {
     return std::nullopt;
   }
 
-  std::ifstream file(path);
-  if (!file.is_open()) {
+  struct stat st{};
+  if (::fstat(fd.get(), &st) != 0 || (st.st_mode & S_IFMT) != S_IFREG) {
     return std::nullopt;
   }
 
-  std::string line;
-  if (!std::getline(file, line)) {
+  std::array<char, kMaxSysfsLineBytes + 1> buf{};
+  std::size_t total = 0;
+  bool done = false;
+  while (!done && total < buf.size()) {
+    const ssize_t n = ::read(fd.get(), buf.data() + total, buf.size() - total);
+    if (n > 0) {
+      total += static_cast<std::size_t>(n);
+    } else if (n == 0) {
+      done = true;
+    } else if (errno != EINTR) {
+      return std::nullopt;
+    }
+  }
+
+  const std::string_view raw(buf.data(), total);
+  const auto newline_pos = raw.find('\n');
+  if (newline_pos == std::string_view::npos && total > kMaxSysfsLineBytes) {
     return std::nullopt;
   }
 
-  const auto trimmed = trim_ascii(line);
+  const std::string_view first_line =
+      newline_pos == std::string_view::npos ? raw : raw.substr(0, newline_pos);
+  const auto trimmed = trim_ascii(first_line);
   if (trimmed.empty()) {
     return std::nullopt;
   }
@@ -95,7 +138,8 @@ void process_hwmon_file(const std::filesystem::directory_entry &file_entry,
   const std::string filename = file_entry.path().filename().string();
   constexpr std::string_view kPrefix = "temp";
   constexpr std::string_view kSuffix = "_input";
-  if (!filename.starts_with(kPrefix) || !filename.ends_with(kSuffix)) {
+  if (filename.size() <= kPrefix.size() + kSuffix.size() || !filename.starts_with(kPrefix) ||
+      !filename.ends_with(kSuffix)) {
     return;
   }
 

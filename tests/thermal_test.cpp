@@ -1,5 +1,6 @@
 #include "wattguard/thermal.hpp"
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <cmath>
@@ -224,6 +225,35 @@ void test_nonexistent_roots() {
   WG_CHECK(snap.sensors.empty());
 }
 
+void test_fifo_symlink_and_oversized_rejected() {
+  TempDir hwmon;
+  TempDir thermal;
+
+  const auto dev = hwmon.make_subdir("hwmon0");
+  write_attr(dev, "name", "safe_dev\n");
+
+  // FIFO must not block or be ingested
+  ::mkfifo((dev / "temp1_input").c_str(), 0600);
+
+  // Leaf symlink must be rejected via O_NOFOLLOW
+  const auto target = hwmon.path() / "real_temp";
+  std::ofstream out(target, std::ios::binary);
+  out << "42000\n";
+  out.close();
+  std::filesystem::create_symlink(target, dev / "temp2_input");
+
+  // Oversized (>256 byte) line without newline must be rejected
+  write_attr(dev, "temp3_input", std::string(300, '1'));
+
+  // Valid channel still succeeds
+  write_attr(dev, "temp4_input", "35000\n");
+
+  const auto snap = wattguard::read_thermal_snapshot(hwmon.path(), thermal.path());
+  WG_CHECK(snap.sensors.size() == 1);
+  WG_CHECK(snap.sensors[0].channel == "temp4");
+  WG_CHECK(approx_equal(snap.sensors[0].temperature_c, 35.0));
+}
+
 } // namespace
 
 int main() {
@@ -233,6 +263,7 @@ int main() {
   test_bounds_and_malformed_inputs();
   test_sorting_hwmon_before_thermal_zone();
   test_nonexistent_roots();
+  test_fifo_symlink_and_oversized_rejected();
 
   if (g_failures > 0) {
     std::cerr << g_failures << " check(s) failed\n";
