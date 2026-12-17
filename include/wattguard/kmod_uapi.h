@@ -19,6 +19,12 @@ extern "C" {
 #define WG_EVENT_EXEC 1U
 #define WG_EVENT_EXIT 2U
 
+enum wg_event_type {
+	WG_EVT_HEARTBEAT = WG_EVENT_HEARTBEAT,
+	WG_EVT_EXEC = WG_EVENT_EXEC,
+	WG_EVT_EXIT = WG_EVENT_EXIT,
+};
+
 struct wg_proc_event {
 	__u64 timestamp_ns;
 	__u32 pid;
