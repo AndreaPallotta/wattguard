@@ -19,6 +19,23 @@ protected_paths = []
 [rules]
 enable_orphan_exports = false
 
+[layer2]
+enabled = true
+max_slices = 8
+timeout_secs = 60
+max_context_bytes = 12288
+run_on_pre_commit = false
+risk_paths = ["src/**", "include/**"]
+
+[probes]
+setup_command = "cmake -B build -DCMAKE_BUILD_TYPE=Debug"
+setup_timeout_secs = 300
+test_command = "cmake --build build && ctest --test-dir build --output-on-failure"
+timeout_secs = 120
+enable_mutation = true
+max_mutants = 5
+link_paths = []
+
 # [[decisions]]
 # id = "ADR-001"
 # summary = "Short decision summary"
