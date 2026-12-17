@@ -29,5 +29,13 @@ make kmod        # Build kmod/wattguard_kmod.ko + compile_commands.json (via bea
 make kmod-test   # Safely load, check dmesg, and unload wattguard_kmod.ko inside KVM (vng -r)
 ```
 
+## Milestone 1 CLI Usage
+```bash
+./build/wattguard --help
+./build/wattguard status
+./build/wattguard status --json | jq .
+./build/wattguard watch --interval 1s
+```
+
 ## Roadmap
 See [ROADMAP.md](./ROADMAP.md) and the repository's **GitHub Milestones & Issues** (`gh issue list`).
