@@ -77,4 +77,11 @@ if(WATTGUARD_BUILD_TESTS)
   target_link_libraries(thermal_test PRIVATE wattguard_core wattguard_warnings)
 
   add_test(NAME thermal_test COMMAND thermal_test)
+
+  add_executable(psi_test
+    tests/psi_test.cpp
+  )
+  target_link_libraries(psi_test PRIVATE wattguard_core wattguard_warnings)
+
+  add_test(NAME psi_test COMMAND psi_test)
 endif()
