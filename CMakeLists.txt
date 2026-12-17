@@ -85,4 +85,11 @@ if(WATTGUARD_BUILD_TESTS)
   target_link_libraries(psi_test PRIVATE wattguard_core wattguard_warnings)
 
   add_test(NAME psi_test COMMAND psi_test)
+
+  add_executable(cli_test
+    tests/cli_test.cpp
+  )
+  target_link_libraries(cli_test PRIVATE wattguard_core wattguard_warnings)
+
+  add_test(NAME cli_test COMMAND cli_test)
 endif()
