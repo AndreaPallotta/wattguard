@@ -197,8 +197,10 @@ static ssize_t wattguard_read(struct file *file, char __user *buf, size_t count,
 			return ret;
 	}
 
-	if (copy_to_user(buf, &ev, sizeof(ev)))
+	if (copy_to_user(buf, &ev, sizeof(ev))) {
+		atomic64_inc(&wg_events_dropped);
 		return -EFAULT;
+	}
 
 	atomic64_inc(&wg_total_reads);
 	return (ssize_t)sizeof(ev);
@@ -278,17 +280,10 @@ static int __init wattguard_kmod_init(void)
 		return -ENOENT;
 	}
 
-	ret = misc_register(&wattguard_miscdev);
-	if (ret) {
-		pr_err("wattguard_kmod: misc_register failed: %d\n", ret);
-		return ret;
-	}
-
 	ret = tracepoint_probe_register(wg_tp_exec, wg_probe_sched_exec, NULL);
 	if (ret) {
 		pr_err("wattguard_kmod: failed to hook sched_process_exec: %d\n",
 		       ret);
-		misc_deregister(&wattguard_miscdev);
 		return ret;
 	}
 
@@ -299,7 +294,17 @@ static int __init wattguard_kmod_init(void)
 		tracepoint_probe_unregister(wg_tp_exec, wg_probe_sched_exec,
 					    NULL);
 		tracepoint_synchronize_unregister();
-		misc_deregister(&wattguard_miscdev);
+		return ret;
+	}
+
+	ret = misc_register(&wattguard_miscdev);
+	if (ret) {
+		pr_err("wattguard_kmod: misc_register failed: %d\n", ret);
+		tracepoint_probe_unregister(wg_tp_exit, wg_probe_sched_exit,
+					    NULL);
+		tracepoint_probe_unregister(wg_tp_exec, wg_probe_sched_exec,
+					    NULL);
+		tracepoint_synchronize_unregister();
 		return ret;
 	}
 
@@ -310,10 +315,10 @@ static int __init wattguard_kmod_init(void)
 
 static void __exit wattguard_kmod_exit(void)
 {
+	misc_deregister(&wattguard_miscdev);
 	tracepoint_probe_unregister(wg_tp_exit, wg_probe_sched_exit, NULL);
 	tracepoint_probe_unregister(wg_tp_exec, wg_probe_sched_exec, NULL);
 	tracepoint_synchronize_unregister();
-	misc_deregister(&wattguard_miscdev);
 	pr_info("wattguard_kmod: unloaded\n");
 }
 
