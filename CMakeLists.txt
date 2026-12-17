@@ -37,6 +37,7 @@ endif()
 
 # Core library (reused by both the CLI binary and unit tests)
 add_library(wattguard_core STATIC
+  src/cli.cpp
   src/power.cpp
   src/psi.cpp
   src/thermal.cpp
