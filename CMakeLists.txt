@@ -61,4 +61,11 @@ if(WATTGUARD_BUILD_TESTS)
   target_link_libraries(smoke_test PRIVATE wattguard_core wattguard_warnings)
 
   add_test(NAME smoke_test COMMAND smoke_test)
+
+  add_executable(power_test
+    tests/power_test.cpp
+  )
+  target_link_libraries(power_test PRIVATE wattguard_core wattguard_warnings)
+
+  add_test(NAME power_test COMMAND power_test)
 endif()
