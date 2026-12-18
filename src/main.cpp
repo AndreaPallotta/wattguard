@@ -1,64 +1,51 @@
 #include <unistd.h>
 
-#include <csignal>
 #include <cstdlib>
-#include <ctime>
 #include <iostream>
 #include <string_view>
 #include <vector>
 
 #include "wattguard/cli.hpp"
+#include "wattguard/event_loop.hpp"
 #include "wattguard/version.hpp"
 
 namespace {
 
-volatile sig_atomic_t g_stop_requested = 0;
-
-extern "C" void handle_shutdown_signal(int /*signal_number*/) {
-  g_stop_requested = 1;
-}
-
-bool install_signal_handlers() noexcept {
-  struct sigaction sa{};
-  sa.sa_handler = handle_shutdown_signal;
-  ::sigemptyset(&sa.sa_mask);
-  sa.sa_flags = 0;
-
-  return ::sigaction(SIGINT, &sa, nullptr) == 0 && ::sigaction(SIGTERM, &sa, nullptr) == 0;
-}
-
-void sleep_interval(std::chrono::milliseconds interval) noexcept {
-  const auto total_ms = interval.count();
-  struct timespec req{};
-  req.tv_sec = static_cast<time_t>(total_ms / 1000);
-  req.tv_nsec = static_cast<long>((total_ms % 1000) * 1'000'000);
-  ::nanosleep(&req, nullptr);
+bool emit_snapshot(bool json, bool use_ansi_clear) {
+  if (use_ansi_clear) {
+    std::cout << "\033[2J\033[H";
+  }
+  const auto telemetry = wattguard::read_system_telemetry();
+  std::cout << (json ? wattguard::format_telemetry_json(telemetry)
+                     : wattguard::format_telemetry_text(telemetry));
+  std::cout.flush();
+  return static_cast<bool>(std::cout);
 }
 
 int run_watch(const wattguard::CliOptions &options) {
-  if (!install_signal_handlers()) {
-    std::cerr << "wattguard: failed to install signal handlers\n";
+  wattguard::EventLoopConfig cfg;
+  cfg.fallback_interval = options.interval;
+  auto loop = wattguard::EventLoop::create(cfg);
+  if (!loop.has_value()) {
+    std::cerr << "wattguard: failed to initialize epoll event loop\n";
     return EXIT_FAILURE;
   }
-
-  const bool use_ansi_clear = !options.json && (::isatty(STDOUT_FILENO) == 1);
-  while (g_stop_requested == 0) {
-    if (use_ansi_clear) {
-      std::cout << "\033[2J\033[H";
-    }
-    const auto telemetry = wattguard::read_system_telemetry();
-    if (options.json) {
-      std::cout << wattguard::format_telemetry_json(telemetry);
-    } else {
-      std::cout << wattguard::format_telemetry_text(telemetry);
-    }
-    std::cout.flush();
-
-    if (g_stop_requested == 0) {
-      sleep_interval(options.interval);
-    }
+  for (const auto &w : loop->warnings()) {
+    std::cerr << w << '\n';
   }
-  return EXIT_SUCCESS;
+  const bool use_ansi_clear = !options.json && (::isatty(STDOUT_FILENO) == 1);
+  if (!emit_snapshot(options.json, use_ansi_clear)) {
+    return EXIT_FAILURE;
+  }
+  bool write_failed = false;
+  const int rc = loop->run([&](const wattguard::ReactorEvent & /*ev*/) {
+    if (!emit_snapshot(options.json, use_ansi_clear)) {
+      write_failed = true;
+      return false;
+    }
+    return true;
+  });
+  return (write_failed || rc != 0) ? EXIT_FAILURE : EXIT_SUCCESS;
 }
 
 } // namespace

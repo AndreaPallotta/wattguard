@@ -102,6 +102,13 @@ if(WATTGUARD_BUILD_TESTS)
 
   add_test(NAME kmod_uapi_test COMMAND kmod_uapi_test)
 
+  add_executable(event_loop_test
+    tests/event_loop_test.cpp
+  )
+  target_link_libraries(event_loop_test PRIVATE wattguard_core wattguard_warnings)
+
+  add_test(NAME event_loop_test COMMAND event_loop_test)
+
   # Executed inside KVM (make kmod-test / vng -r) rather than host CTest
   add_executable(kmod_smoke_test
     tests/kmod_smoke_test.cpp
