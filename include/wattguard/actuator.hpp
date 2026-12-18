@@ -27,6 +27,8 @@ protected:
   Actuator() = default;
   Actuator(const Actuator &) = delete;
   Actuator &operator=(const Actuator &) = delete;
+  Actuator(Actuator &&) = delete;
+  Actuator &operator=(Actuator &&) = delete;
 };
 
 class RollbackGuard {
