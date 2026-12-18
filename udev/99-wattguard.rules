@@ -1,0 +1,1 @@
+KERNEL=="wattguard", SUBSYSTEM=="misc", MODE="0660", GROUP="wheel", TAG+="uaccess"
