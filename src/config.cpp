@@ -168,6 +168,8 @@ bool apply_rule_kv(PolicyRule &r, std::string_view k, std::string_view v) {
     return (r.priority = n), true;
   if (int n = 0; k == "cgroup_cpu_weight" && read_num<int>(v, 1, 10000, n))
     return (r.cgroup.cpu_weight = n), true;
+  if (int n = 0; k == "cgroup_io_weight" && read_num<int>(v, 1, 10000, n))
+    return (r.cgroup.io_weight = n), true;
   if (k == "workloads")
     return parse_workloads(v, r.workloads);
   if (k == "power_profile") {

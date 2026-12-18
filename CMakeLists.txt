@@ -15,6 +15,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(WATTGUARD_ENABLE_SANITIZERS "Enable ASan and UBSan in Debug builds" ON)
 option(WATTGUARD_BUILD_TESTS "Build unit tests" ON)
 
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
+
 # Target-scoped compiler warnings (applied privately to our targets)
 add_library(wattguard_warnings INTERFACE)
 target_compile_options(
@@ -43,6 +46,7 @@ add_library(wattguard_core STATIC
   src/kmod_client.cpp
   src/policy.cpp
   src/power.cpp
+  src/power_profile_actuator.cpp
   src/psi.cpp
   src/thermal.cpp
   src/version.cpp
@@ -50,7 +54,10 @@ add_library(wattguard_core STATIC
 target_include_directories(wattguard_core PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/include"
 )
-target_link_libraries(wattguard_core PRIVATE wattguard_warnings)
+target_link_libraries(wattguard_core
+  PRIVATE wattguard_warnings
+  PUBLIC PkgConfig::SYSTEMD
+)
 
 # Main executable
 add_executable(wattguard

@@ -131,6 +131,7 @@ std::string format_policy_explain_text(const PolicyDecision &d) {
   if (!d.cgroup.empty()) {
     out << "  Cgroup override: slice=" << (d.cgroup.slice.empty() ? "(default)" : d.cgroup.slice)
         << (d.cgroup.cpu_weight ? " cpu.weight=" + std::to_string(*d.cgroup.cpu_weight) : "")
+        << (d.cgroup.io_weight ? " io.weight=" + std::to_string(*d.cgroup.io_weight) : "")
         << (d.cgroup.cpu_max ? " cpu.max=\"" + *d.cgroup.cpu_max + '"' : "")
         << (d.cgroup.memory_high ? " memory.high=" + *d.cgroup.memory_high : "") << '\n';
   }
@@ -152,6 +153,8 @@ std::string format_policy_explain_json(const PolicyDecision &d) {
               ? "null"
               : "{\"slice\":" + escape_json_string(d.cgroup.slice) + ",\"cpu_weight\":" +
                     (d.cgroup.cpu_weight ? std::to_string(*d.cgroup.cpu_weight) : "null") +
+                    ",\"io_weight\":" +
+                    (d.cgroup.io_weight ? std::to_string(*d.cgroup.io_weight) : "null") +
                     ",\"cpu_max\":" + jopt(d.cgroup.cpu_max) +
                     ",\"memory_high\":" + jopt(d.cgroup.memory_high) + "}")
       << ",\"trace\":[";

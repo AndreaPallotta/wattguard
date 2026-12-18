@@ -16,11 +16,12 @@ enum class PowerStateMatch { Any, Ac, Battery };
 struct CgroupOverride {
   std::string slice;
   std::optional<int> cpu_weight;
+  std::optional<int> io_weight;
   std::optional<std::string> cpu_max;
   std::optional<std::string> memory_high;
   [[nodiscard]] bool empty() const noexcept {
-    return slice.empty() && !cpu_weight.has_value() && !cpu_max.has_value() &&
-           !memory_high.has_value();
+    return slice.empty() && !cpu_weight.has_value() && !io_weight.has_value() &&
+           !cpu_max.has_value() && !memory_high.has_value();
   }
 };
 
