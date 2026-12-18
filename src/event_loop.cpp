@@ -157,6 +157,10 @@ std::optional<EventLoop> EventLoop::create(const EventLoopConfig &config) {
         try_arm_psi(loop.epoll_fd_.get(), config.psi_root / "memory", EventSource::PsiMemory);
     loop.psi_io_fd_ = try_arm_psi(loop.epoll_fd_.get(), config.psi_root / "io", EventSource::PsiIo);
   }
+  if (config.extra_fd >= 0 &&
+      !add_epoll_fd(loop.epoll_fd_.get(), config.extra_fd, EPOLLIN, EventSource::Ipc)) {
+    return std::nullopt;
+  }
   return loop;
 }
 

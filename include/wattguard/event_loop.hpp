@@ -27,7 +27,7 @@ struct PowerUevent {
 
 [[nodiscard]] std::optional<PowerUevent> parse_power_supply_uevent(std::string_view payload);
 
-enum class EventSource { Signal, Kmod, Uevent, PsiCpu, PsiMemory, PsiIo, Timer };
+enum class EventSource { Signal, Kmod, Uevent, PsiCpu, PsiMemory, PsiIo, Timer, Ipc };
 
 struct EventLoopConfig {
   std::chrono::milliseconds fallback_interval{1000};
@@ -36,6 +36,7 @@ struct EventLoopConfig {
   bool enable_psi_triggers = true;
   std::filesystem::path kmod_device = WG_DEVICE_PATH;
   std::filesystem::path psi_root = kDefaultPsiRoot;
+  int extra_fd = -1;
 };
 
 struct ReactorEvent {

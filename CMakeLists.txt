@@ -44,6 +44,7 @@ add_library(wattguard_core STATIC
   src/cli.cpp
   src/config.cpp
   src/event_loop.cpp
+  src/ipc.cpp
   src/kmod_client.cpp
   src/policy.cpp
   src/power.cpp
