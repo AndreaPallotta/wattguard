@@ -148,6 +148,12 @@ if(WATTGUARD_BUILD_TESTS)
   target_link_libraries(actuator_test PRIVATE wattguard_core wattguard_warnings)
   add_test(NAME actuator_test COMMAND actuator_test)
 
+  add_executable(ipc_test
+    tests/ipc_test.cpp
+  )
+  target_link_libraries(ipc_test PRIVATE wattguard_core wattguard_warnings)
+  add_test(NAME ipc_test COMMAND ipc_test)
+
   # Executed inside KVM (make kmod-test / vng -r) rather than host CTest
   add_executable(kmod_smoke_test
     tests/kmod_smoke_test.cpp
