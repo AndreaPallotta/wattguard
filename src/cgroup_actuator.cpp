@@ -6,7 +6,7 @@
 
 #include <algorithm>
 #include <cerrno>
-#include <cstring>
+#include <system_error>
 
 #include "wattguard/fd.hpp"
 
@@ -30,7 +30,8 @@ UniqueFd open_confined_dir(const std::filesystem::path &root, std::string_view s
   }
   UniqueFd dir(::open(root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
   if (!dir.valid()) {
-    error = "failed opening cgroup root: " + std::string(std::strerror(errno));
+    error =
+        "failed opening cgroup root: " + std::error_code(errno, std::generic_category()).message();
     return {};
   }
   for (std::size_t pos = 0; pos < slice.size();) {
@@ -45,7 +46,8 @@ UniqueFd open_confined_dir(const std::filesystem::path &root, std::string_view s
     UniqueFd next(
         ::openat(dir.get(), seg_str.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
     if (!next.valid()) {
-      error = "failed opening slice dir '" + seg_str + "': " + std::strerror(errno);
+      error = "failed opening slice dir '" + seg_str +
+              "': " + std::error_code(errno, std::generic_category()).message();
       return {};
     }
     dir = std::move(next);
@@ -76,7 +78,25 @@ std::optional<std::string> read_cgroup_file(int dir_fd, const char *file, std::s
   return out;
 }
 
-bool write_cgroup_file(int dir_fd, const char *file, std::string_view data, std::string &error) {
+bool write_all(int fd, const char *file, std::string_view data, std::string &error) {
+  std::size_t written = 0;
+  while (written < data.size()) {
+    const ssize_t n = ::write(fd, data.data() + written, data.size() - written);
+    if (n > 0) {
+      written += static_cast<std::size_t>(n);
+    } else if (n < 0 && errno == EINTR) {
+    } else {
+      const int ec = (n == 0) ? EIO : errno;
+      error = std::string("failed writing cgroup control '") + file +
+              "': " + std::error_code(ec, std::generic_category()).message();
+      return false;
+    }
+  }
+  return true;
+}
+
+bool write_cgroup_file(int dir_fd, const char *file, std::string_view data, bool per_line,
+                       std::string &error) {
   const UniqueFd fd(
       ::openat(dir_fd, file, O_WRONLY | O_TRUNC | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
   struct stat st{};
@@ -84,15 +104,14 @@ bool write_cgroup_file(int dir_fd, const char *file, std::string_view data, std:
     error = std::string("failed opening cgroup control '") + file + "' for write";
     return false;
   }
-  std::size_t written = 0;
-  while (written < data.size()) {
-    const ssize_t n = ::write(fd.get(), data.data() + written, data.size() - written);
-    if (n > 0)
-      written += static_cast<std::size_t>(n);
-    else if (n < 0 && errno != EINTR) {
-      error = std::string("failed writing cgroup control '") + file + "': " + std::strerror(errno);
+  if (!per_line)
+    return write_all(fd.get(), file, data, error);
+  for (std::size_t pos = 0; pos < data.size();) {
+    const auto nl = data.find('\n', pos);
+    const auto end = (nl == std::string_view::npos) ? data.size() : nl + 1;
+    if (!write_all(fd.get(), file, data.substr(pos, end - pos), error))
       return false;
-    }
+    pos = end;
   }
   return true;
 }
@@ -165,7 +184,7 @@ ActuatorResult CgroupActuator::apply(const PolicyDecision &decision) {
         return {false, std::move(err)};
       baselines_.push_back(SavedValue{rel, *orig});
     }
-    if (!write_cgroup_file(dir.get(), file, val, err))
+    if (!write_cgroup_file(dir.get(), file, val, std::string_view(file) == "io.weight", err))
       return {false, std::move(err)};
   }
   return {true, {}};
@@ -181,7 +200,8 @@ ActuatorResult CgroupActuator::rollback() {
     const auto slice = it->rel_file.parent_path().string();
     const auto file = it->rel_file.filename().string();
     const UniqueFd dir = open_confined_dir(cgroup_root_, slice, err);
-    if (!dir.valid() || !write_cgroup_file(dir.get(), file.c_str(), it->baseline, err)) {
+    if (!dir.valid() ||
+        !write_cgroup_file(dir.get(), file.c_str(), it->baseline, file == "io.weight", err)) {
       overall.ok = false;
       if (!overall.error.empty())
         overall.error += "; ";

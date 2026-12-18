@@ -87,7 +87,14 @@ int main() {
 
     MockState s_ok;
     wattguard::PowerProfileActuator live(std::make_unique<MockBackend>(s_ok), false);
-    WG_CHECK(live.apply(d).ok && s_ok.current == "performance");
+    {
+      wattguard::RollbackGuard g_rel;
+      g_rel.add(live);
+      WG_CHECK(live.apply(d).ok && s_ok.current == "performance");
+      g_rel.release();
+      g_rel.add(dry);
+    }
+    WG_CHECK(s_ok.current == "performance");
     WG_CHECK(live.rollback().ok && s_ok.current == "balanced");
     s_ok.fail_set = true;
     WG_CHECK(!live.apply(d).ok);
@@ -102,7 +109,7 @@ int main() {
   ::chmod((root / "user.slice").c_str(), 0755);
   ::chmod(slice.c_str(), 0755);
   write_file(slice / "cpu.weight", "100\n");
-  write_file(slice / "io.weight", "default 100\n");
+  write_file(slice / "io.weight", "default 100\n8:0 200\n");
   write_file(slice / "cpu.max", "max 100000\n");
   write_file(slice / "memory.high", "max\n");
 
@@ -142,7 +149,7 @@ int main() {
   }
 
   WG_CHECK(slurp(slice / "cpu.weight") == "100\n" &&
-           slurp(slice / "io.weight") == "default 100\n" &&
+           slurp(slice / "io.weight") == "default 100\n8:0 200\n" &&
            slurp(slice / "cpu.max") == "max 100000\n" && slurp(slice / "memory.high") == "max\n");
 
   {

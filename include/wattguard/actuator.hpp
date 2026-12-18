@@ -58,6 +58,7 @@ public:
     released_ = false;
   }
   void release() noexcept {
+    actuators_.clear();
     released_ = true;
   }
   [[nodiscard]] ActuatorResult rollback_all() noexcept;

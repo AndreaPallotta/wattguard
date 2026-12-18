@@ -2,10 +2,10 @@
 
 #include <systemd/sd-bus.h>
 
+#include <algorithm>
 #include <array>
-#include <cerrno>
 #include <cstdlib>
-#include <cstring>
+#include <system_error>
 
 namespace wattguard {
 namespace {
@@ -58,7 +58,8 @@ public:
       std::unique_ptr<char, FreeDeleter> holder(raw);
       if (rc >= 0 && raw)
         return std::string(raw);
-      error = be.err.message ? be.err.message : std::strerror(-rc);
+      error =
+          be.err.message ? be.err.message : std::error_code(-rc, std::generic_category()).message();
     }
     return std::nullopt;
   }
@@ -78,7 +79,8 @@ public:
                                          &be.err, "s", val.c_str());
       if (rc >= 0)
         return true;
-      error = be.err.message ? be.err.message : std::strerror(-rc);
+      error =
+          be.err.message ? be.err.message : std::error_code(-rc, std::generic_category()).message();
     }
     return false;
   }
@@ -88,7 +90,8 @@ private:
     sd_bus *raw = nullptr;
     const int rc = sd_bus_open_system(&raw);
     if (rc < 0 || !raw) {
-      error = std::string("sd_bus_open_system failed: ") + std::strerror(-rc);
+      error =
+          "sd_bus_open_system failed: " + std::error_code(-rc, std::generic_category()).message();
       return false;
     }
     bus.reset(raw);
@@ -100,26 +103,33 @@ private:
 
 ActuatorResult RollbackGuard::rollback_all() noexcept {
   ActuatorResult overall{true, {}};
+  std::vector<Actuator *> failed;
   for (std::size_t i = actuators_.size(); i > 0; --i) {
     Actuator *act = actuators_[i - 1];
     if (act) {
+      bool ok = false;
       try {
         const ActuatorResult res = act->rollback();
-        if (!res.ok) {
-          overall.ok = false;
+        ok = res.ok;
+        if (!ok) {
           if (!overall.error.empty())
             overall.error += "; ";
           overall.error += std::string(act->name()) + ": " + res.error;
         }
       } catch (...) {
-        overall.ok = false;
         if (!overall.error.empty())
           overall.error += "; ";
         overall.error += std::string(act->name()) + ": exception during rollback";
       }
+      if (!ok) {
+        overall.ok = false;
+        failed.push_back(act);
+      }
     }
   }
-  released_ = overall.ok;
+  std::reverse(failed.begin(), failed.end());
+  actuators_ = std::move(failed);
+  released_ = actuators_.empty();
   return overall;
 }
 
