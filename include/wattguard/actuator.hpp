@@ -74,11 +74,12 @@ public:
     actuators_.clear();
     released_ = true;
   }
+  /// Rolls back registered actuators in reverse order; clears succeeded entries and sets released_.
   [[nodiscard]] ActuatorResult rollback_all();
 
 private:
   std::vector<Actuator *> actuators_;
-  bool released_ = false;
+  bool released_ = true;
 };
 
 class PowerProfileBackend {

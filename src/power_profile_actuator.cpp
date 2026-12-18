@@ -2,7 +2,6 @@
 
 #include <systemd/sd-bus.h>
 
-#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <system_error>
@@ -29,6 +28,9 @@ struct BusDeleter {
 
 struct BusErr {
   sd_bus_error err{};
+  BusErr() = default;
+  BusErr(const BusErr &) = delete;
+  BusErr &operator=(const BusErr &) = delete;
   ~BusErr() {
     sd_bus_error_free(&err);
   }
@@ -103,11 +105,6 @@ private:
 
 ActuatorResult RollbackGuard::rollback_all() {
   ActuatorResult overall{true, {}};
-  std::vector<Actuator *> failed;
-  try {
-    failed.reserve(actuators_.size());
-  } catch (...) {
-  }
   for (std::size_t i = actuators_.size(); i > 0; --i) {
     Actuator *act = actuators_[i - 1];
     if (act) {
@@ -129,17 +126,14 @@ ActuatorResult RollbackGuard::rollback_all() {
         } catch (...) {
         }
       }
-      if (!ok) {
+      if (ok) {
+        actuators_[i - 1] = nullptr;
+      } else {
         overall.ok = false;
-        try {
-          failed.push_back(act);
-        } catch (...) {
-        }
       }
     }
   }
-  std::reverse(failed.begin(), failed.end());
-  actuators_ = std::move(failed);
+  std::erase(actuators_, nullptr);
   released_ = actuators_.empty();
   return overall;
 }
@@ -185,8 +179,7 @@ ActuatorResult PowerProfileActuator::rollback() {
   if (!backend_)
     return {false, "power profile backend is null"};
   std::string err;
-  if (last_applied_profile_ != baseline_profile_ &&
-      !backend_->set_active_profile(*baseline_profile_, err))
+  if (!backend_->set_active_profile(*baseline_profile_, err))
     return {false, err.empty() ? "failed restoring power profile" : err};
   baseline_profile_.reset();
   last_applied_profile_.reset();
