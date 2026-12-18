@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <locale>
 #include <numeric>
 #include <sstream>
@@ -19,20 +20,20 @@ Metrics extract_metrics(const SystemTelemetry &t) noexcept {
   for (const auto &s : t.thermal.sensors)
     if (std::isfinite(s.temperature_c) && (!m.max_temp || s.temperature_c > *m.max_temp))
       m.max_temp = s.temperature_c;
-  m.psi_cpu =
-      (t.psi.cpu && t.psi.cpu->some) ? std::optional<double>(t.psi.cpu->some->avg10) : std::nullopt;
-  m.psi_mem = (t.psi.memory && t.psi.memory->some)
-                  ? std::optional<double>(t.psi.memory->some->avg10)
-                  : std::nullopt;
-  m.psi_io =
-      (t.psi.io && t.psi.io->some) ? std::optional<double>(t.psi.io->some->avg10) : std::nullopt;
+  auto fin = [](const std::optional<PsiResource> &r) {
+    return (r && r->some && std::isfinite(r->some->avg10)) ? std::optional<double>(r->some->avg10)
+                                                           : std::nullopt;
+  };
+  m.psi_cpu = fin(t.psi.cpu);
+  m.psi_mem = fin(t.psi.memory);
+  m.psi_io = fin(t.psi.io);
   return m;
 }
 
 std::string check_rule(const PolicyRule &r, const Metrics &m,
                        const std::vector<WorkloadClass> &active, double thyst, double physt) {
   auto pfail = [&](std::optional<double> th, std::optional<double> v) {
-    return th && (!v || *v < std::max(0.0, *th - physt));
+    return th && (!v || !std::isfinite(*v) || *v < std::max(0.0, *th - physt));
   };
   if (r.power_state == PowerStateMatch::Ac && m.ac != std::optional<bool>(true))
     return "power_state != ac";
@@ -97,10 +98,11 @@ PolicyDecision evaluate_policy(const PolicyConfig &config, const SystemTelemetry
   std::optional<std::size_t> chosen = cand;
   const std::optional<std::string> cand_name =
       cand ? std::optional<std::string>(config.rules[*cand].name) : std::nullopt;
+  const int cand_p = cand ? config.rules[*cand].priority : std::numeric_limits<int>::min();
+  const int prev_p = prev_idx ? config.rules[*prev_idx].priority : std::numeric_limits<int>::min();
   if (prev_state.has_transitioned && cand_name != prev_state.active_rule &&
       now >= prev_state.last_transition && (now - prev_state.last_transition) < config.cooldown &&
-      (cand ? config.rules[*cand].priority : 0) <=
-          (prev_idx ? config.rules[*prev_idx].priority : 0)) {
+      (!cand || cand_p <= prev_p)) {
     chosen = prev_idx;
     dec.held_by_cooldown = true;
     dec.held_by_hysteresis = false;

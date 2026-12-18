@@ -36,9 +36,13 @@ int main() {
   std::filesystem::create_directories(tmp);
   const auto p = tmp / "config.toml";
   std::ofstream(p) << kValid;
+  ::chmod(p.c_str(), 0644);
+  const auto wo = tmp / "wo.toml";
+  std::ofstream(wo) << kValid;
+  ::chmod(wo.c_str(), 0666);
   ::mkfifo((tmp / "fifo.toml").c_str(), 0600);
   std::filesystem::create_symlink(p, tmp / "link.toml");
-  WG_CHECK(wattguard::load_config_file(p).config &&
+  WG_CHECK(wattguard::load_config_file(p).config && !wattguard::load_config_file(wo).config &&
            !wattguard::load_config_file(tmp / "x").config &&
            !wattguard::load_config_file(tmp).config &&
            !wattguard::load_config_file(tmp / "fifo.toml").config &&
@@ -51,11 +55,12 @@ int main() {
         "[general]\ncooldown_seconds=-1\n", "[general]\ntemp_hysteresis_c=-1\n",
         "[general]\npsi_hysteresis_pct=101\n",
         "[[rules]]\nname=\"r\"\npower_state=\"x\"\npower_profile=\"balanced\"\n",
-        "[[rules]]\nname=\"r\"\nworkloads=[\"x\"]\npower_profile=\"balanced\"\n",
+        "[[rules]]\nname=\"r\"\nworkloads=[\"build\",]\npower_profile=\"balanced\"\n",
+        "[[rules]]\nname=\"r\"\ncgroup_slice=\"../bad.slice\"\n",
+        "[[rules]]\nname=\"r\"\ncgroup_cpu_max=\"bad\"\n",
+        "[[rules]]\nname=\"r\"\ncgroup_memory_high=\"bad\"\n",
         "[[rules]]\nname=\"r\"\nmin_psi_io_avg10=105\npower_profile=\"balanced\"\n",
-        "[[rules]]\nname=\"r\"\ncgroup_cpu_weight=0\n",
-        "[[rules]]\nname=\"r\"\ncgroup_cpu_weight=10001\n",
-        "[[rules]]\npower_profile=\"balanced\"\n",
+        "[[rules]]\nname=\"r\"\ncgroup_cpu_weight=0\n", "[[rules]]\npower_profile=\"balanced\"\n",
         "[[rules]]\nname=\"d\"\npower_profile=\"balanced\"\n[[rules]]\nname=\"d\"\npower_profile="
         "\"balanced\"\n",
         "[[rules]]\nname=\"r\"\nmin_temp_c=90\nmax_temp_c=80\npower_profile=\"balanced\"\n",

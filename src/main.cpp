@@ -71,6 +71,7 @@ int run_explain(const wattguard::CliOptions &options) {
                                             std::chrono::steady_clock::now());
   std::cout << (options.json ? wattguard::format_policy_explain_json(d)
                              : wattguard::format_policy_explain_text(d));
+  std::cout.flush();
   return static_cast<bool>(std::cout) ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 

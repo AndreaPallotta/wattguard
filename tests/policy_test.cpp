@@ -1,6 +1,7 @@
 #include "wattguard/policy.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <string_view>
@@ -78,5 +79,7 @@ int main() {
            pa1.options->json && pa1.options->config_path == "foo.toml" && pa2.options &&
            pa2.options->command == wattguard::CliCommand::Explain && pa2.options->dry_run &&
            pa2.options->config_path == "bar.toml" && !wattguard::parse_cli_args(a3).options);
+  const auto n = wattguard::evaluate_policy(cfg, make_tel(true, 50, NAN), {}, {}, t0);
+  WG_CHECK(!n.matched_rule);
   return g_fail > 0 ? EXIT_FAILURE : EXIT_SUCCESS;
 }

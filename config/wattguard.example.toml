@@ -7,16 +7,10 @@ psi_hysteresis_pct = 5.0
 [[rules]]
 name = "thermal-guard"
 priority = 100
-power_state = "any"
 min_temp_c = 85.0
 power_profile = "power-saver"
 cgroup_slice = "user.slice"
 cgroup_cpu_weight = 50
-[[rules]]
-name = "battery-saver"
-priority = 60
-power_state = "battery"
-power_profile = "power-saver"
 [[rules]]
 name = "psi-io-relief"
 priority = 50

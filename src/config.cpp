@@ -74,6 +74,27 @@ bool set_profile(std::string &dst, std::string_view v) {
   return true;
 }
 
+bool is_digs(std::string_view s) noexcept {
+  return !s.empty() && s.find_first_not_of("0123456789") == std::string_view::npos;
+}
+
+bool valid_cgroup_val(std::string_view k, std::string_view v) noexcept {
+  constexpr auto npos = std::string_view::npos;
+  if (k == "cgroup_slice")
+    return v.size() > 6 && v.ends_with(".slice") && v.find("..") == npos &&
+           v.find_first_not_of(
+               "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.@-") == npos;
+  if (k == "cgroup_cpu_max") {
+    const auto sp = v.find(' ');
+    return sp != npos && (v.substr(0, sp) == "max" || is_digs(v.substr(0, sp))) &&
+           is_digs(v.substr(sp + 1));
+  }
+  if (k == "cgroup_memory_high")
+    return v == "max" || is_digs(v) ||
+           (std::string_view("KMGT").find(v.back()) != npos && is_digs(v.substr(0, v.size() - 1)));
+  return true;
+}
+
 bool parse_workloads(std::string_view raw, std::vector<WorkloadClass> &out) {
   const auto s = trim(raw);
   if (s.size() < 2 || s.front() != '[' || s.back() != ']')
@@ -88,7 +109,13 @@ bool parse_workloads(std::string_view raw, std::vector<WorkloadClass> &out) {
                   : it == "vm"      ? WorkloadClass::Vm
                   : it == "browser" ? WorkloadClass::Browser
                                     : WorkloadClass::Other);
-    in = (c == std::string_view::npos) ? std::string_view{} : trim(in.substr(c + 1));
+    if (c == std::string_view::npos) {
+      in = {};
+    } else {
+      in = trim(in.substr(c + 1));
+      if (in.empty())
+        return false;
+    }
   }
   return true;
 }
@@ -124,7 +151,7 @@ bool apply_rule_kv(PolicyRule &r, std::string_view k, std::string_view v) {
   }
   if (k == "name" || k == "cgroup_slice" || k == "cgroup_cpu_max" || k == "cgroup_memory_high") {
     const auto s = unquote(v);
-    if (!s || s->empty())
+    if (!s || s->empty() || !valid_cgroup_val(k, *s))
       return false;
     if (k == "name")
       r.name = *s;
@@ -142,8 +169,10 @@ bool apply_rule_kv(PolicyRule &r, std::string_view k, std::string_view v) {
     return (r.cgroup.cpu_weight = n), true;
   if (k == "workloads")
     return parse_workloads(v, r.workloads);
-  if (k == "power_profile")
-    return set_profile(r.power_profile.emplace(), v);
+  if (k == "power_profile") {
+    std::string p;
+    return set_profile(p, v) ? ((r.power_profile = std::move(p)), true) : false;
+  }
   if (const auto s = unquote(v);
       k == "power_state" && (s == "any" || s == "ac" || s == "battery")) {
     r.power_state = s == "ac" ? PowerStateMatch::Ac
@@ -185,14 +214,11 @@ ConfigParseResult parse_config_toml(std::string_view content) {
   std::set<std::string> seen;
   for (std::size_t i = 0; i < cfg.rules.size(); ++i) {
     const auto &r = cfg.rules[i];
-    if (r.name.empty())
-      res.errors.push_back("rule " + std::to_string(i + 1) + ": no name");
-    else if (!seen.insert(r.name).second)
-      res.errors.push_back("dup rule: " + r.name);
-    if (r.min_temp_c && r.max_temp_c && *r.min_temp_c > *r.max_temp_c)
-      res.errors.push_back("rule '" + r.name + "': min>max temp");
-    if (!r.power_profile && r.cgroup.empty())
-      res.errors.push_back("rule '" + r.name + "': no action");
+    if (r.name.empty() || !seen.insert(r.name).second)
+      res.errors.push_back("rule " + std::to_string(i + 1) + ": missing or duplicate name");
+    if ((r.min_temp_c && r.max_temp_c && *r.min_temp_c > *r.max_temp_c) ||
+        (!r.power_profile && r.cgroup.empty()))
+      res.errors.push_back("rule '" + r.name + "': invalid bounds or missing action");
   }
   if (res.errors.empty())
     res.config = std::move(cfg);
@@ -203,33 +229,29 @@ ConfigParseResult load_config_file(const std::filesystem::path &path) {
   ConfigParseResult res;
   const UniqueFd fd(::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
   struct stat st{};
-  if (!fd.valid() || ::fstat(fd.get(), &st) != 0 || (st.st_mode & S_IFMT) != S_IFREG) {
-    res.errors.push_back("unable to open regular config file: " + path.string());
-    return res;
-  }
+  if (!fd.valid() || ::fstat(fd.get(), &st) != 0 || (st.st_mode & S_IFMT) != S_IFREG ||
+      (st.st_mode & S_IWOTH) != 0)
+    return (res.errors.push_back("unable to open secure file: " + path.string()), res);
   std::string buf(kMaxConfigBytes + 1, '\0');
   std::size_t total = 0;
   ssize_t n = 0;
   while (total < buf.size() &&
          ((n = ::read(fd.get(), buf.data() + total, buf.size() - total)) > 0 ||
           (n < 0 && errno == EINTR)))
-    total += (n > 0) ? static_cast<std::size_t>(n) : 0;
-  if (n < 0 || total > kMaxConfigBytes) {
-    res.errors.push_back((n < 0 ? "failed reading: " : "config exceeds 64 KiB: ") + path.string());
-    return res;
-  }
+    total += n > 0 ? static_cast<std::size_t>(n) : 0;
+  if (n < 0 || total > kMaxConfigBytes)
+    return (res.errors.push_back("read error or >64KiB: " + path.string()), res);
   buf.resize(total);
   return parse_config_toml(buf);
 }
 
 std::optional<std::filesystem::path> find_default_config_path() {
   std::error_code ec;
-  auto reg = [&](const std::filesystem::path &p) {
-    return std::filesystem::is_regular_file(p, ec) && !ec;
-  };
-  if (const char *h = std::getenv("HOME"); h && h[0] != '\0')
-    if (auto u = std::filesystem::path(h) / ".config" / "wattguard" / "config.toml"; reg(u))
-      return u;
+  auto reg = [&](const auto &p) { return std::filesystem::is_regular_file(p, ec) && !ec; };
+  if (::geteuid() != 0 && ::geteuid() == ::getuid())
+    if (const char *h = std::getenv("HOME"); h && h[0])
+      if (auto u = std::filesystem::path(h) / ".config/wattguard/config.toml"; reg(u))
+        return u;
   const std::filesystem::path sys = "/etc/wattguard/config.toml";
   return reg(sys) ? std::optional<std::filesystem::path>(sys) : std::nullopt;
 }
