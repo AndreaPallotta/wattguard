@@ -166,9 +166,12 @@ std::optional<IpcServer> IpcServer::listen(const std::filesystem::path &socket_p
   UniqueFd dir_fd(::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
   struct stat dst{};
   const uid_t euid = ::geteuid();
-  if (!dir_fd.valid() || ::fstat(dir_fd.get(), &dst) != 0 ||
-      (dst.st_uid != euid && dst.st_uid != 0) || (dst.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
-    (void)set_err(error, "untrusted or missing socket directory", errno);
+  if (!dir_fd.valid() || ::fstat(dir_fd.get(), &dst) != 0) {
+    (void)set_err(error, "missing socket directory", errno);
+    return std::nullopt;
+  }
+  if ((dst.st_uid != euid && dst.st_uid != 0) || (dst.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
+    (void)set_err(error, "untrusted socket directory permissions");
     return std::nullopt;
   }
   std::string leaf = socket_path.filename().string();
@@ -194,13 +197,16 @@ std::optional<IpcServer> IpcServer::listen(const std::filesystem::path &socket_p
     (void)set_err(error, "socket(AF_UNIX) failed", errno);
     return std::nullopt;
   }
-  if (::bind(fd.get(), reinterpret_cast<const struct sockaddr *>(&proc_addr), proc_len) != 0 ||
-      ::fstatat(dir_fd.get(), leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0 ||
+  if (::bind(fd.get(), reinterpret_cast<const struct sockaddr *>(&proc_addr), proc_len) != 0) {
+    (void)set_err(error, "bind(" + socket_path.string() + ") failed", errno);
+    return std::nullopt;
+  }
+  if (::fstatat(dir_fd.get(), leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0 ||
       (st.st_mode & S_IFMT) != S_IFSOCK || st.st_uid != euid ||
       ::fchmodat(dir_fd.get(), leaf.c_str(), 0660, 0) != 0 || ::listen(fd.get(), 16) != 0) {
     const int saved = errno;
     ::unlinkat(dir_fd.get(), leaf.c_str(), 0);
-    (void)set_err(error, "bind/chmod/listen failed", saved);
+    (void)set_err(error, "chmod/listen failed", saved);
     return std::nullopt;
   }
   IpcServer srv;

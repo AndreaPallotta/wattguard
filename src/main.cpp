@@ -77,11 +77,23 @@ int run_explain(const wattguard::CliOptions &options) {
 }
 
 std::string sanitize_terminal(std::string_view input) {
-  std::string out(input);
-  for (char &ch : out) {
-    const auto b = static_cast<unsigned char>(ch);
-    if ((b < 0x20U && ch != '\n' && ch != '\t') || (b >= 0x7FU && b <= 0x9FU))
-      ch = '?';
+  std::string out;
+  out.reserve(input.size());
+  for (std::size_t i = 0; i < input.size(); ++i) {
+    const auto b = static_cast<unsigned char>(input[i]);
+    if (b == 0xC2U && i + 1 < input.size()) {
+      const auto next = static_cast<unsigned char>(input[i + 1]);
+      if (next >= 0x80U && next <= 0x9FU) {
+        out.push_back('?');
+        ++i;
+      } else {
+        out.push_back(input[i]);
+      }
+    } else if ((b < 0x20U && b != '\n' && b != '\t') || b == 0x7FU) {
+      out.push_back('?');
+    } else {
+      out.push_back(input[i]);
+    }
   }
   return out;
 }
