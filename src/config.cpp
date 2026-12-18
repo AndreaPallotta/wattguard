@@ -86,8 +86,9 @@ bool valid_cgroup_val(std::string_view k, std::string_view v) noexcept {
                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.@-") == npos;
   if (k == "cgroup_cpu_max") {
     const auto sp = v.find(' ');
-    return sp != npos && (v.substr(0, sp) == "max" || is_digs(v.substr(0, sp))) &&
-           is_digs(v.substr(sp + 1));
+    const auto per = (sp != npos) ? v.substr(sp + 1) : std::string_view{};
+    return sp != npos && (v.substr(0, sp) == "max" || is_digs(v.substr(0, sp))) && is_digs(per) &&
+           per.find_first_not_of('0') != npos;
   }
   if (k == "cgroup_memory_high")
     return v == "max" || is_digs(v) ||
@@ -229,8 +230,10 @@ ConfigParseResult load_config_file(const std::filesystem::path &path) {
   ConfigParseResult res;
   const UniqueFd fd(::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
   struct stat st{};
+  const uid_t euid = ::geteuid();
   if (!fd.valid() || ::fstat(fd.get(), &st) != 0 || (st.st_mode & S_IFMT) != S_IFREG ||
-      (st.st_mode & S_IWOTH) != 0)
+      (st.st_mode & (S_IWGRP | S_IWOTH)) != 0 ||
+      (st.st_uid != 0 && (euid == 0 || st.st_uid != euid)))
     return (res.errors.push_back("unable to open secure file: " + path.string()), res);
   std::string buf(kMaxConfigBytes + 1, '\0');
   std::size_t total = 0;

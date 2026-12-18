@@ -72,6 +72,8 @@ PolicyDecision evaluate_policy(const PolicyConfig &config, const SystemTelemetry
     return config.rules[a].priority > config.rules[b].priority;
   });
 
+  auto clamp_h = [](double h) { return (std::isfinite(h) && h > 0.0) ? h : 0.0; };
+  const double th = clamp_h(config.temp_hysteresis_c), ph = clamp_h(config.psi_hysteresis_pct);
   PolicyDecision dec;
   std::optional<std::size_t> cand, prev_idx;
   for (const std::size_t idx : order) {
@@ -82,8 +84,7 @@ PolicyDecision evaluate_policy(const PolicyConfig &config, const SystemTelemetry
     bool ok = err.empty(), hyst = false;
     std::string reason = ok ? "matched" : err;
     if (!ok && prev_state.active_rule == r.name &&
-        check_rule(r, m, active_workloads, config.temp_hysteresis_c, config.psi_hysteresis_pct)
-            .empty()) {
+        check_rule(r, m, active_workloads, th, ph).empty()) {
       ok = true;
       hyst = true;
       reason = "held by hysteresis";
@@ -100,9 +101,9 @@ PolicyDecision evaluate_policy(const PolicyConfig &config, const SystemTelemetry
       cand ? std::optional<std::string>(config.rules[*cand].name) : std::nullopt;
   const int cand_p = cand ? config.rules[*cand].priority : std::numeric_limits<int>::min();
   const int prev_p = prev_idx ? config.rules[*prev_idx].priority : std::numeric_limits<int>::min();
-  if (prev_state.has_transitioned && cand_name != prev_state.active_rule &&
-      now >= prev_state.last_transition && (now - prev_state.last_transition) < config.cooldown &&
-      (!cand || cand_p <= prev_p)) {
+  if (prev_state.has_transitioned && (!prev_state.active_rule || prev_idx.has_value()) &&
+      cand_name != prev_state.active_rule && now >= prev_state.last_transition &&
+      (now - prev_state.last_transition) < config.cooldown && (!cand || cand_p <= prev_p)) {
     chosen = prev_idx;
     dec.held_by_cooldown = true;
     dec.held_by_hysteresis = false;
