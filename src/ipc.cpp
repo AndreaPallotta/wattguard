@@ -47,8 +47,9 @@ bool wait_fd(int fd, short events, Deadline deadline, std::string &error) {
                             .count();
     if (rem_ms <= 0)
       return set_err(error, "IPC timed out");
+    const int poll_ms = rem_ms > 60000 ? 60000 : static_cast<int>(rem_ms);
     struct pollfd pfd{fd, events, 0};
-    const int rc = ::poll(&pfd, 1, static_cast<int>(rem_ms));
+    const int rc = ::poll(&pfd, 1, poll_ms);
     if (rc < 0 && errno == EINTR) {
     } else if (rc == 0) {
       return set_err(error, "IPC timed out");
@@ -87,6 +88,8 @@ bool recv_bounded(int fd, std::size_t max_bytes, bool stop_nl, Deadline deadline
       const std::string_view chunk(buf.data(), static_cast<std::size_t>(n));
       const auto nl = stop_nl ? chunk.find('\n') : std::string_view::npos;
       const auto take = (nl != std::string_view::npos) ? nl : chunk.size();
+      if (stop_nl && chunk.substr(0, take).find('\0') != std::string_view::npos)
+        return set_err(error, "IPC embedded NUL byte");
       if (out.size() + take > max_bytes)
         return set_err(error, "IPC message exceeds size limit");
       out.append(chunk.substr(0, take));
@@ -226,22 +229,20 @@ void IpcServer::accept_and_handle(const std::function<std::string(std::string_vi
     if (!client.valid()) {
       count = (errno == EINTR) ? (count - 1) : 16;
     } else {
-      const Deadline dl =
-          std::chrono::steady_clock::now() + std::chrono::milliseconds(io_timeout_ms);
+      const int bounded_ms =
+          (io_timeout_ms < 1) ? 1 : (io_timeout_ms > 60000 ? 60000 : io_timeout_ms);
+      const Deadline dl = std::chrono::steady_clock::now() + std::chrono::milliseconds(bounded_ms);
       struct ucred cred{};
       socklen_t clen = sizeof(cred);
       std::string cmd, err;
       const uid_t euid = ::geteuid();
-      std::string reply;
-      if (::getsockopt(client.get(), SOL_SOCKET, SO_PEERCRED, &cred, &clen) != 0 ||
-          (cred.uid != euid && cred.uid != 0)) {
-        reply = "ERR unauthorized peer\n";
-      } else {
-        reply = recv_bounded(client.get(), kMaxRequestBytes, true, dl, cmd, err)
-                    ? handler(cmd)
-                    : std::string("ERR invalid or oversized request\n");
+      if (::getsockopt(client.get(), SOL_SOCKET, SO_PEERCRED, &cred, &clen) == 0 &&
+          (cred.uid == euid || cred.uid == 0)) {
+        const std::string reply = recv_bounded(client.get(), kMaxRequestBytes, true, dl, cmd, err)
+                                      ? handler(cmd)
+                                      : std::string("ERR invalid or oversized request\n");
+        (void)send_all(client.get(), reply, dl, err);
       }
-      (void)send_all(client.get(), reply, dl, err);
     }
   }
 }
@@ -258,7 +259,8 @@ std::optional<std::string> ipc_request(const std::filesystem::path &socket_path,
   socklen_t addr_len = 0;
   if (!fill_unix_addr(socket_path, addr, addr_len, error))
     return std::nullopt;
-  const Deadline dl = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+  const int bounded_ms = (timeout_ms < 1) ? 1 : (timeout_ms > 60000 ? 60000 : timeout_ms);
+  const Deadline dl = std::chrono::steady_clock::now() + std::chrono::milliseconds(bounded_ms);
   const UniqueFd fd(::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
   if (!fd.valid()) {
     (void)set_err(error, "socket(AF_UNIX) failed", errno);
