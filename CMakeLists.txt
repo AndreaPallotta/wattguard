@@ -41,6 +41,7 @@ add_library(wattguard_core STATIC
   src/config.cpp
   src/event_loop.cpp
   src/kmod_client.cpp
+  src/policy.cpp
   src/power.cpp
   src/psi.cpp
   src/thermal.cpp

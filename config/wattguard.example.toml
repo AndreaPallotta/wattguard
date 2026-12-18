@@ -1,0 +1,33 @@
+# wattguard example policy configuration
+[general]
+default_power_profile = "balanced"
+cooldown_seconds = 30
+temp_hysteresis_c = 5.0
+psi_hysteresis_pct = 5.0
+[[rules]]
+name = "thermal-guard"
+priority = 100
+power_state = "any"
+min_temp_c = 85.0
+power_profile = "power-saver"
+cgroup_slice = "user.slice"
+cgroup_cpu_weight = 50
+[[rules]]
+name = "battery-saver"
+priority = 60
+power_state = "battery"
+power_profile = "power-saver"
+[[rules]]
+name = "psi-io-relief"
+priority = 50
+min_psi_io_avg10 = 25.0
+power_profile = "balanced"
+[[rules]]
+name = "ac-build-boost"
+priority = 40
+power_state = "ac"
+max_temp_c = 80.0
+workloads = ["build"]
+power_profile = "performance"
+cgroup_slice = "build.slice"
+cgroup_cpu_weight = 500
