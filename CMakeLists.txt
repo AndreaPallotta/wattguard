@@ -40,6 +40,7 @@ endif()
 
 # Core library (reused by both the CLI binary and unit tests)
 add_library(wattguard_core STATIC
+  src/cgroup_actuator.cpp
   src/cli.cpp
   src/config.cpp
   src/event_loop.cpp
