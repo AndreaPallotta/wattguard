@@ -18,15 +18,13 @@
 
 namespace {
 
-bool load_active_config(const std::optional<std::filesystem::path> &explicit_path,
+bool load_active_config(const std::optional<std::filesystem::path> &path,
                         wattguard::PolicyConfig &out_cfg, std::string &out_err) {
-  const std::optional<std::filesystem::path> p =
-      explicit_path ? explicit_path : wattguard::find_default_config_path();
-  if (!p) {
+  if (!path) {
     out_cfg = wattguard::PolicyConfig{};
     return true;
   }
-  const wattguard::ConfigParseResult loaded = wattguard::load_config_file(*p);
+  const wattguard::ConfigParseResult loaded = wattguard::load_config_file(*path);
   if (!loaded.config) {
     out_err = loaded.errors.empty() ? "invalid config file" : loaded.errors.front();
     return false;
@@ -84,9 +82,11 @@ int main(int argc, char *argv[]) {
     }
   }
 
+  const std::optional<std::filesystem::path> active_config_path =
+      config_path ? config_path : wattguard::find_default_config_path();
   wattguard::PolicyConfig cfg;
   std::string err;
-  if (!load_active_config(config_path, cfg, err)) {
+  if (!load_active_config(active_config_path, cfg, err)) {
     std::cerr << "wattguardd: config error: " << err << '\n';
     return EXIT_FAILURE;
   }
@@ -142,8 +142,12 @@ int main(int argc, char *argv[]) {
         if (cmd == "reload") {
           wattguard::PolicyConfig next_cfg;
           std::string reload_err;
-          if (!load_active_config(config_path, next_cfg, reload_err))
+          if (!load_active_config(active_config_path, next_cfg, reload_err)) {
+            for (char &ch : reload_err)
+              if (ch == '\r' || ch == '\n')
+                ch = ' ';
             return "ERR " + reload_err + "\n";
+          }
           cfg = std::move(next_cfg);
           step();
           return "OK reloaded\n";
