@@ -101,9 +101,13 @@ private:
 
 } // namespace
 
-ActuatorResult RollbackGuard::rollback_all() noexcept {
+ActuatorResult RollbackGuard::rollback_all() {
   ActuatorResult overall{true, {}};
   std::vector<Actuator *> failed;
+  try {
+    failed.reserve(actuators_.size());
+  } catch (...) {
+  }
   for (std::size_t i = actuators_.size(); i > 0; --i) {
     Actuator *act = actuators_[i - 1];
     if (act) {
@@ -117,13 +121,20 @@ ActuatorResult RollbackGuard::rollback_all() noexcept {
           overall.error += std::string(act->name()) + ": " + res.error;
         }
       } catch (...) {
-        if (!overall.error.empty())
-          overall.error += "; ";
-        overall.error += std::string(act->name()) + ": exception during rollback";
+        ok = false;
+        try {
+          if (!overall.error.empty())
+            overall.error += "; ";
+          overall.error += std::string(act->name()) + ": exception during rollback";
+        } catch (...) {
+        }
       }
       if (!ok) {
         overall.ok = false;
-        failed.push_back(act);
+        try {
+          failed.push_back(act);
+        } catch (...) {
+        }
       }
     }
   }
@@ -153,8 +164,8 @@ ActuatorResult PowerProfileActuator::apply(const PolicyDecision &decision) {
   std::string err;
   if (!baseline_profile_) {
     const std::optional<std::string> cur = backend_->get_active_profile(err);
-    if (!cur)
-      return {false, err.empty() ? "failed reading active power profile" : err};
+    if (!cur || !valid_profile(*cur))
+      return {false, err.empty() ? "invalid or unreadable active power profile" : err};
     baseline_profile_ = *cur;
     last_applied_profile_ = *cur;
   }

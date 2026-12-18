@@ -40,8 +40,12 @@ public:
   }
   RollbackGuard &operator=(RollbackGuard &&other) noexcept {
     if (this != &other) {
-      if (!released_)
-        (void)rollback_all();
+      if (!released_) {
+        try {
+          (void)rollback_all();
+        } catch (...) {
+        }
+      }
       actuators_ = std::move(other.actuators_);
       released_ = other.released_;
       other.released_ = true;
@@ -49,11 +53,20 @@ public:
     return *this;
   }
   ~RollbackGuard() noexcept {
-    if (!released_)
-      (void)rollback_all();
+    if (!released_) {
+      try {
+        (void)rollback_all();
+      } catch (...) {
+      }
+    }
   }
 
+  /// Registers a non-owning reference; `actuator` must outlive this guard unless released.
   void add(Actuator &actuator) {
+    for (Actuator *existing : actuators_) {
+      if (existing == &actuator)
+        return;
+    }
     actuators_.push_back(&actuator);
     released_ = false;
   }
@@ -61,7 +74,7 @@ public:
     actuators_.clear();
     released_ = true;
   }
-  [[nodiscard]] ActuatorResult rollback_all() noexcept;
+  [[nodiscard]] ActuatorResult rollback_all();
 
 private:
   std::vector<Actuator *> actuators_;
