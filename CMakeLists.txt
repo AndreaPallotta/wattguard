@@ -131,6 +131,12 @@ if(WATTGUARD_BUILD_TESTS)
   target_link_libraries(policy_test PRIVATE wattguard_core wattguard_warnings)
   add_test(NAME policy_test COMMAND policy_test)
 
+  add_executable(actuator_test
+    tests/actuator_test.cpp
+  )
+  target_link_libraries(actuator_test PRIVATE wattguard_core wattguard_warnings)
+  add_test(NAME actuator_test COMMAND actuator_test)
+
   # Executed inside KVM (make kmod-test / vng -r) rather than host CTest
   add_executable(kmod_smoke_test
     tests/kmod_smoke_test.cpp
