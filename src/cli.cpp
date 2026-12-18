@@ -20,7 +20,13 @@ CliParseResult make_error(std::string message) {
 }
 
 CliParseResult make_ok(CliOptions options) {
-  return CliParseResult{.options = options, .error = {}};
+  return CliParseResult{.options = std::move(options), .error = {}};
+}
+
+CliParseResult make_cmd(CliCommand cmd) {
+  CliOptions opts;
+  opts.command = cmd;
+  return make_ok(std::move(opts));
 }
 
 bool try_parse_interval(std::string_view raw_val, CliOptions &opts, std::string &error) {
@@ -41,12 +47,12 @@ CliParseResult parse_status_args(std::span<const std::string_view> rest) {
     if (arg == "--json") {
       opts.json = true;
     } else if (arg == "--help" || arg == "-h") {
-      return make_ok(CliOptions{.command = CliCommand::Help});
+      return make_cmd(CliCommand::Help);
     } else {
       return make_error("unknown option for 'status': " + std::string(arg));
     }
   }
-  return make_ok(opts);
+  return make_ok(std::move(opts));
 }
 
 CliParseResult parse_watch_args(std::span<const std::string_view> rest) {
@@ -59,7 +65,7 @@ CliParseResult parse_watch_args(std::span<const std::string_view> rest) {
     if (arg == "--json") {
       opts.json = true;
     } else if (arg == "--help" || arg == "-h") {
-      return make_ok(CliOptions{.command = CliCommand::Help});
+      return make_cmd(CliCommand::Help);
     } else if (arg == "--interval" || arg == "-i") {
       if (i + 1 >= rest.size()) {
         return make_error("missing value for " + std::string(arg));
@@ -75,7 +81,28 @@ CliParseResult parse_watch_args(std::span<const std::string_view> rest) {
       return make_error("unknown option for 'watch': " + std::string(arg));
     }
   }
-  return make_ok(opts);
+  return make_ok(std::move(opts));
+}
+
+CliParseResult parse_explain_args(std::span<const std::string_view> rest, bool dry_run) {
+  CliOptions opts;
+  opts.command = CliCommand::Explain;
+  opts.dry_run = dry_run;
+  for (std::size_t i = 0; i < rest.size(); ++i) {
+    const std::string_view a = rest[i];
+    if (a == "--json") {
+      opts.json = true;
+    } else if (a == "--help" || a == "-h") {
+      return make_cmd(CliCommand::Help);
+    } else if ((a == "--config" || a == "-c") && i + 1 < rest.size() && !rest[i + 1].empty()) {
+      opts.config_path = std::filesystem::path(rest[++i]);
+    } else if (a.starts_with("--config=") && a.size() > 9) {
+      opts.config_path = std::filesystem::path(a.substr(9));
+    } else {
+      return make_error("invalid option for 'explain': " + std::string(a));
+    }
+  }
+  return make_ok(std::move(opts));
 }
 
 void write_json_num(std::ostringstream &out, double value) {
@@ -212,7 +239,7 @@ std::optional<std::chrono::milliseconds> parse_interval_ms(std::string_view text
 
 CliParseResult parse_cli_args(std::span<const std::string_view> args) {
   if (args.empty()) {
-    return make_ok(CliOptions{.command = CliCommand::Help});
+    return make_cmd(CliCommand::Help);
   }
   const std::string_view cmd = args[0];
   if (cmd == "--help" || cmd == "-h") {
@@ -220,14 +247,14 @@ CliParseResult parse_cli_args(std::span<const std::string_view> args) {
       return make_error("unexpected argument after " + std::string(cmd) + ": " +
                         std::string(args[1]));
     }
-    return make_ok(CliOptions{.command = CliCommand::Help});
+    return make_cmd(CliCommand::Help);
   }
   if (cmd == "--version" || cmd == "-V") {
     if (args.size() > 1) {
       return make_error("unexpected argument after " + std::string(cmd) + ": " +
                         std::string(args[1]));
     }
-    return make_ok(CliOptions{.command = CliCommand::Version});
+    return make_cmd(CliCommand::Version);
   }
   const auto rest = args.subspan(1);
   if (cmd == "status") {
@@ -235,6 +262,12 @@ CliParseResult parse_cli_args(std::span<const std::string_view> args) {
   }
   if (cmd == "watch") {
     return parse_watch_args(rest);
+  }
+  if (cmd == "explain") {
+    return parse_explain_args(rest, false);
+  }
+  if (cmd == "--dry-run") {
+    return parse_explain_args(rest, true);
   }
   return make_error("unknown command or option: " + std::string(cmd));
 }
@@ -370,17 +403,15 @@ std::string format_help(std::string_view program_name) {
   out << "Usage:\n"
       << "  " << program_name << " status [--json]\n"
       << "  " << program_name << " watch [--interval <ms|s>] [--json]\n"
+      << "  " << program_name << " explain [--config <path>] [--json]\n"
+      << "  " << program_name << " --dry-run [--config <path>] [--json]\n"
       << "  " << program_name << " --help | -h\n"
       << "  " << program_name << " --version | -V\n\n"
-      << "Commands:\n"
-      << "  status    Print a one-shot telemetry snapshot (power, thermal, PSI)\n"
-      << "  watch     Continuously refresh telemetry until SIGINT/SIGTERM\n\n"
-      << "Options:\n"
-      << "  --json                  Output structured JSON instead of text\n"
-      << "  -i, --interval <ms|s>   Refresh interval for watch (default: 1000ms, range: "
-         "100ms..3600s)\n"
-      << "  -h, --help              Show this help message\n"
-      << "  -V, --version           Show wattguard version\n";
+      << "Commands:\n  status    Print telemetry snapshot\n  watch     Continuously refresh "
+         "telemetry\n  explain   Dry-run policy evaluation\n\nOptions:\n  --json                  "
+         "Output JSON\n  -c, --config <path>     Policy TOML path\n  --dry-run               Alias "
+         "for explain\n  -i, --interval <ms|s>   Refresh interval (100ms..3600s)\n  -h, --help     "
+         "         Show help\n  -V, --version           Show version\n";
   return out.str();
 }
 

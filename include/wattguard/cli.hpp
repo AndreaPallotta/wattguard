@@ -28,12 +28,15 @@ enum class CliCommand {
   Version,
   Status,
   Watch,
+  Explain,
 };
 
 struct CliOptions {
   CliCommand command = CliCommand::Help;
   bool json = false;
+  bool dry_run = false;
   std::chrono::milliseconds interval = kDefaultWatchInterval;
+  std::optional<std::filesystem::path> config_path;
 };
 
 struct CliParseResult {

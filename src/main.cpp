@@ -7,7 +7,9 @@
 #include <vector>
 
 #include "wattguard/cli.hpp"
+#include "wattguard/config.hpp"
 #include "wattguard/event_loop.hpp"
+#include "wattguard/policy.hpp"
 #include "wattguard/version.hpp"
 
 namespace {
@@ -50,6 +52,28 @@ int run_watch(const wattguard::CliOptions &options) {
   return (write_failed || rc != 0) ? EXIT_FAILURE : EXIT_SUCCESS;
 }
 
+int run_explain(const wattguard::CliOptions &options) {
+  wattguard::PolicyConfig cfg;
+  const auto p = options.config_path ? options.config_path : wattguard::find_default_config_path();
+  if (p) {
+    const auto loaded = wattguard::load_config_file(*p);
+    if (!loaded.config) {
+      for (const auto &err : loaded.errors)
+        std::cerr << "wattguard: config error: " << err << '\n';
+      return EXIT_FAILURE;
+    }
+    cfg = *loaded.config;
+  }
+  std::vector<wattguard::WorkloadClass> workloads;
+  for (const auto &proc : wattguard::scan_proc_workloads())
+    workloads.push_back(proc.workload);
+  const auto d = wattguard::evaluate_policy(cfg, wattguard::read_system_telemetry(), workloads, {},
+                                            std::chrono::steady_clock::now());
+  std::cout << (options.json ? wattguard::format_policy_explain_json(d)
+                             : wattguard::format_policy_explain_text(d));
+  return static_cast<bool>(std::cout) ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -88,6 +112,8 @@ int main(int argc, char *argv[]) {
   }
   case wattguard::CliCommand::Watch:
     return run_watch(options);
+  case wattguard::CliCommand::Explain:
+    return run_explain(options);
   }
   return EXIT_FAILURE;
 }
