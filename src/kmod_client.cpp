@@ -50,21 +50,16 @@ std::optional<std::string> read_bounded_proc_file(const std::filesystem::path &p
 void collect_proc_entry(const std::filesystem::directory_entry &entry,
                         const std::filesystem::path &proc_root, std::vector<WorkloadProcess> &out) {
   std::error_code ec;
-  if (!entry.is_directory(ec) || ec) {
+  if (entry.is_symlink(ec) || ec || !entry.is_directory(ec) || ec)
     return;
-  }
   const std::string name = entry.path().filename().string();
   std::uint32_t pid = 0;
   const char *const end = name.data() + name.size();
   const auto [ptr, p_ec] = std::from_chars(name.data(), end, pid);
-  if (name.empty() || p_ec != std::errc{} || ptr != end || pid == 0U) {
-    return;
-  }
-  const auto raw_comm = read_bounded_proc_file(entry.path() / "comm");
-  if (!raw_comm.has_value()) {
-    return;
-  }
-  const std::string comm(trim_ascii(*raw_comm));
+  const auto raw = (!name.empty() && p_ec == std::errc{} && ptr == end && pid > 0U)
+                       ? read_bounded_proc_file(entry.path() / "comm")
+                       : std::nullopt;
+  const std::string comm = raw.has_value() ? std::string(trim_ascii(*raw)) : std::string{};
   if (!comm.empty()) {
     out.push_back(WorkloadProcess{pid, pid, comm, classify_workload(comm),
                                   read_process_cgroup(pid, proc_root)});
@@ -74,8 +69,17 @@ void collect_proc_entry(const std::filesystem::directory_entry &entry,
 } // namespace
 
 std::string_view to_string(WorkloadClass cls) noexcept {
-  constexpr std::array<std::string_view, 4> kNames = {"build", "vm", "browser", "other"};
-  return kNames[static_cast<std::size_t>(cls)];
+  switch (cls) {
+  case WorkloadClass::Build:
+    return "build";
+  case WorkloadClass::Vm:
+    return "vm";
+  case WorkloadClass::Browser:
+    return "browser";
+  case WorkloadClass::Other:
+    return "other";
+  }
+  return "other";
 }
 
 WorkloadClass classify_workload(std::string_view comm) noexcept {

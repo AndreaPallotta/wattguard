@@ -2,6 +2,7 @@
 
 #include <unistd.h>
 
+#include <cerrno>
 #include <utility>
 
 namespace wattguard {
@@ -36,10 +37,15 @@ public:
     return std::exchange(fd_, -1);
   }
   void reset(int new_fd = -1) noexcept {
+    if (fd_ == new_fd) {
+      return;
+    }
+    const int saved_errno = errno;
     if (fd_ >= 0) {
       ::close(fd_);
     }
     fd_ = new_fd;
+    errno = saved_errno;
   }
 
 private:

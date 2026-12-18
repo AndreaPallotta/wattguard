@@ -3,6 +3,7 @@
 #include <signal.h>
 
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -64,7 +65,7 @@ public:
   }
   void reset() noexcept {
     if (std::exchange(active_, false)) {
-      ::sigprocmask(SIG_SETMASK, &old_mask_, nullptr);
+      ::pthread_sigmask(SIG_SETMASK, &old_mask_, nullptr);
     }
   }
 

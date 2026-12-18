@@ -1,5 +1,6 @@
 #include <unistd.h>
 
+#include <csignal>
 #include <cstdlib>
 #include <iostream>
 #include <string_view>
@@ -23,6 +24,7 @@ bool emit_snapshot(bool json, bool use_ansi_clear) {
 }
 
 int run_watch(const wattguard::CliOptions &options) {
+  std::signal(SIGPIPE, SIG_IGN);
   wattguard::EventLoopConfig cfg;
   cfg.fallback_interval = options.interval;
   auto loop = wattguard::EventLoop::create(cfg);
