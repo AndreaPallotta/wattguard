@@ -63,11 +63,13 @@ int main(int argc, char *argv[]) {
       return EXIT_SUCCESS;
     } else if (a == "--dry-run") {
       dry_run = true;
-    } else if ((a == "--config" || a == "-c") && i + 1 < argc && argv[i + 1][0] != '\0') {
+    } else if ((a == "--config" || a == "-c") && i + 1 < argc && argv[i + 1] != nullptr &&
+               argv[i + 1][0] != '\0') {
       config_path = std::filesystem::path(argv[++i]);
-    } else if ((a == "--socket" || a == "-s") && i + 1 < argc && argv[i + 1][0] != '\0') {
+    } else if ((a == "--socket" || a == "-s") && i + 1 < argc && argv[i + 1] != nullptr &&
+               argv[i + 1][0] != '\0') {
       socket_path = std::filesystem::path(argv[++i]);
-    } else if ((a == "--interval" || a == "-i") && i + 1 < argc) {
+    } else if ((a == "--interval" || a == "-i") && i + 1 < argc && argv[i + 1] != nullptr) {
       const std::optional<std::chrono::milliseconds> parsed =
           wattguard::parse_interval_ms(argv[++i]);
       if (!parsed) {

@@ -1,5 +1,6 @@
 #include "wattguard/ipc.hpp"
 
+#include <fcntl.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -8,6 +9,7 @@
 
 #include <array>
 #include <cerrno>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <system_error>
@@ -17,20 +19,19 @@ namespace {
 
 constexpr std::size_t kMaxRequestBytes = 256;
 constexpr std::size_t kMaxResponseBytes = 1048576;
-
-std::string errno_msg(int err) {
-  return std::error_code(err, std::generic_category()).message();
-}
+using Deadline = std::chrono::steady_clock::time_point;
 
 bool set_err(std::string &err, std::string_view prefix, int code = 0) {
-  err = code ? std::string(prefix) + ": " + errno_msg(code) : std::string(prefix);
+  err = code ? std::string(prefix) + ": " + std::error_code(code, std::generic_category()).message()
+             : std::string(prefix);
   return false;
 }
 
 bool fill_unix_addr(const std::filesystem::path &path, struct sockaddr_un &addr,
                     socklen_t &addr_len, std::string &error) {
   const std::string &raw = path.native();
-  if (raw.empty() || raw.find('\0') != std::string::npos || raw.size() >= sizeof(addr.sun_path))
+  if (raw.empty() || !path.has_filename() || raw.find('\0') != std::string::npos ||
+      raw.size() >= sizeof(addr.sun_path))
     return set_err(error, "invalid or too-long Unix socket path");
   addr = {};
   addr.sun_family = AF_UNIX;
@@ -39,28 +40,36 @@ bool fill_unix_addr(const std::filesystem::path &path, struct sockaddr_un &addr,
   return true;
 }
 
-bool wait_fd(int fd, short events, int timeout_ms, std::string &error) {
-  struct pollfd pfd{fd, events, 0};
-  int rc = 0;
-  while ((rc = ::poll(&pfd, 1, timeout_ms)) < 0 && errno == EINTR) {
+bool wait_fd(int fd, short events, Deadline deadline, std::string &error) {
+  for (;;) {
+    const auto rem_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            deadline - std::chrono::steady_clock::now())
+                            .count();
+    if (rem_ms <= 0)
+      return set_err(error, "IPC timed out");
+    struct pollfd pfd{fd, events, 0};
+    const int rc = ::poll(&pfd, 1, static_cast<int>(rem_ms));
+    if (rc < 0 && errno == EINTR) {
+    } else if (rc == 0) {
+      return set_err(error, "IPC timed out");
+    } else if (rc < 0) {
+      return set_err(error, "IPC poll failed", errno);
+    } else if ((pfd.revents & POLLNVAL) != 0) {
+      return set_err(error, "IPC invalid fd");
+    } else {
+      return true;
+    }
   }
-  if (rc == 0)
-    return set_err(error, "IPC timed out");
-  if (rc < 0)
-    return set_err(error, "IPC poll failed", errno);
-  if ((pfd.revents & POLLNVAL) != 0)
-    return set_err(error, "IPC invalid fd");
-  return true;
 }
 
-bool send_all(int fd, std::string_view data, int timeout_ms, std::string &error) {
+bool send_all(int fd, std::string_view data, Deadline deadline, std::string &error) {
   for (std::size_t sent = 0; sent < data.size();) {
     const ssize_t n = ::send(fd, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
     if (n > 0)
       sent += static_cast<std::size_t>(n);
     else if (n < 0 && errno == EINTR) {
     } else if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-      if (!wait_fd(fd, POLLOUT, timeout_ms, error))
+      if (!wait_fd(fd, POLLOUT, deadline, error))
         return false;
     } else
       return set_err(error, "IPC write failed", n == 0 ? EPIPE : errno);
@@ -68,7 +77,7 @@ bool send_all(int fd, std::string_view data, int timeout_ms, std::string &error)
   return true;
 }
 
-bool recv_bounded(int fd, std::size_t max_bytes, bool stop_nl, int timeout_ms, std::string &out,
+bool recv_bounded(int fd, std::size_t max_bytes, bool stop_nl, Deadline deadline, std::string &out,
                   std::string &error) {
   std::array<char, 4096> buf{};
   out.clear();
@@ -92,11 +101,10 @@ bool recv_bounded(int fd, std::size_t max_bytes, bool stop_nl, int timeout_ms, s
         return set_err(error, "IPC unexpected EOF");
     } else if (errno == EINTR) {
     } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
-      if (!wait_fd(fd, POLLIN, timeout_ms, error))
+      if (!wait_fd(fd, POLLIN, deadline, error))
         return false;
-    } else {
+    } else
       return set_err(error, "IPC read failed", errno);
-    }
   }
   return true;
 }
@@ -143,14 +151,24 @@ std::optional<IpcServer> IpcServer::listen(const std::filesystem::path &socket_p
   socklen_t addr_len = 0;
   if (!fill_unix_addr(socket_path, addr, addr_len, error))
     return std::nullopt;
+  const std::filesystem::path parent =
+      socket_path.has_parent_path() ? socket_path.parent_path() : std::filesystem::path(".");
+  const UniqueFd dir_fd(::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+  struct stat dst{};
+  const uid_t euid = ::geteuid();
+  if (!dir_fd.valid() || ::fstat(dir_fd.get(), &dst) != 0 ||
+      (dst.st_uid != euid && dst.st_uid != 0 && (dst.st_mode & S_ISVTX) == 0)) {
+    (void)set_err(error, "untrusted or missing socket directory", errno);
+    return std::nullopt;
+  }
+  const std::string leaf = socket_path.filename().string();
   struct stat st{};
-  if (::lstat(socket_path.c_str(), &st) == 0) {
-    const uid_t euid = ::geteuid();
+  if (::fstatat(dir_fd.get(), leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0) {
     if ((st.st_mode & S_IFMT) != S_IFSOCK || (st.st_uid != euid && euid != 0)) {
       error = "refusing to overwrite non-socket or foreign path: " + socket_path.string();
       return std::nullopt;
     }
-    if (::unlink(socket_path.c_str()) != 0) {
+    if (::unlinkat(dir_fd.get(), leaf.c_str(), 0) != 0) {
       (void)set_err(error, "failed removing stale socket", errno);
       return std::nullopt;
     }
@@ -160,18 +178,13 @@ std::optional<IpcServer> IpcServer::listen(const std::filesystem::path &socket_p
     (void)set_err(error, "socket(AF_UNIX) failed", errno);
     return std::nullopt;
   }
-  const mode_t old_umask = ::umask(0117);
-  const int bind_rc = ::bind(fd.get(), reinterpret_cast<const struct sockaddr *>(&addr), addr_len);
-  const int bind_err = errno;
-  ::umask(old_umask);
-  if (bind_rc != 0) {
-    (void)set_err(error, "bind(" + socket_path.string() + ") failed", bind_err);
-    return std::nullopt;
-  }
-  if (::chmod(socket_path.c_str(), 0660) != 0 || ::listen(fd.get(), 16) != 0) {
+  if (::bind(fd.get(), reinterpret_cast<const struct sockaddr *>(&addr), addr_len) != 0 ||
+      ::fstatat(dir_fd.get(), leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0 ||
+      (st.st_mode & S_IFMT) != S_IFSOCK || st.st_uid != euid ||
+      ::chmod(socket_path.c_str(), 0660) != 0 || ::listen(fd.get(), 16) != 0) {
     const int saved = errno;
-    ::unlink(socket_path.c_str());
-    (void)set_err(error, "chmod/listen failed", saved);
+    ::unlinkat(dir_fd.get(), leaf.c_str(), 0);
+    (void)set_err(error, "bind/chmod/listen failed", saved);
     return std::nullopt;
   }
   IpcServer srv;
@@ -189,12 +202,13 @@ void IpcServer::accept_and_handle(const std::function<std::string(std::string_vi
     if (!client.valid()) {
       count = (errno == EINTR) ? (count - 1) : 16;
     } else {
+      const Deadline dl =
+          std::chrono::steady_clock::now() + std::chrono::milliseconds(io_timeout_ms);
       std::string cmd, err;
-      const std::string reply =
-          recv_bounded(client.get(), kMaxRequestBytes, true, io_timeout_ms, cmd, err)
-              ? handler(cmd)
-              : std::string("ERR invalid or oversized request\n");
-      (void)send_all(client.get(), reply, io_timeout_ms, err);
+      const std::string reply = recv_bounded(client.get(), kMaxRequestBytes, true, dl, cmd, err)
+                                    ? handler(cmd)
+                                    : std::string("ERR invalid or oversized request\n");
+      (void)send_all(client.get(), reply, dl, err);
     }
   }
 }
@@ -211,6 +225,7 @@ std::optional<std::string> ipc_request(const std::filesystem::path &socket_path,
   socklen_t addr_len = 0;
   if (!fill_unix_addr(socket_path, addr, addr_len, error))
     return std::nullopt;
+  const Deadline dl = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
   const UniqueFd fd(::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
   if (!fd.valid()) {
     (void)set_err(error, "socket(AF_UNIX) failed", errno);
@@ -223,7 +238,7 @@ std::optional<std::string> ipc_request(const std::filesystem::path &socket_path,
     }
     int so_err = 0;
     socklen_t so_len = sizeof(so_err);
-    if (!wait_fd(fd.get(), POLLOUT, timeout_ms, error))
+    if (!wait_fd(fd.get(), POLLOUT, dl, error))
       return std::nullopt;
     if (::getsockopt(fd.get(), SOL_SOCKET, SO_ERROR, &so_err, &so_len) != 0 || so_err != 0) {
       (void)set_err(error, "connect failed", so_err != 0 ? so_err : errno);
@@ -233,8 +248,8 @@ std::optional<std::string> ipc_request(const std::filesystem::path &socket_path,
   std::string wire(command);
   wire.push_back('\n');
   std::string out;
-  if (!send_all(fd.get(), wire, timeout_ms, error) ||
-      !recv_bounded(fd.get(), kMaxResponseBytes, false, timeout_ms, out, error))
+  if (!send_all(fd.get(), wire, dl, error) ||
+      !recv_bounded(fd.get(), kMaxResponseBytes, false, dl, out, error))
     return std::nullopt;
   return out;
 }

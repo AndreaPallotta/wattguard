@@ -83,8 +83,14 @@ bool try_daemon_ipc(const wattguard::CliOptions &options, std::string_view cmd, 
   const std::optional<std::string> reply = wattguard::ipc_request(sock, cmd, err);
   if (reply) {
     const bool is_err = reply->starts_with("ERR ");
+    std::string safe = *reply;
+    for (char &ch : safe) {
+      const auto b = static_cast<unsigned char>(ch);
+      if ((b < 0x20U && ch != '\n' && ch != '\t') || b == 0x7FU)
+        ch = '?';
+    }
     std::ostream &out_stream = is_err ? std::cerr : std::cout;
-    out_stream << *reply;
+    out_stream << safe;
     out_stream.flush();
     exit_code = (!is_err && static_cast<bool>(out_stream)) ? EXIT_SUCCESS : EXIT_FAILURE;
     return true;
@@ -100,6 +106,7 @@ bool try_daemon_ipc(const wattguard::CliOptions &options, std::string_view cmd, 
 } // namespace
 
 int main(int argc, char *argv[]) {
+  std::signal(SIGPIPE, SIG_IGN);
   std::vector<std::string_view> args;
   if (argc > 1) {
     args.reserve(static_cast<std::size_t>(argc - 1));

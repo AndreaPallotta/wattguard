@@ -157,9 +157,13 @@ std::optional<EventLoop> EventLoop::create(const EventLoopConfig &config) {
         try_arm_psi(loop.epoll_fd_.get(), config.psi_root / "memory", EventSource::PsiMemory);
     loop.psi_io_fd_ = try_arm_psi(loop.epoll_fd_.get(), config.psi_root / "io", EventSource::PsiIo);
   }
-  if (config.extra_fd >= 0 &&
-      !add_epoll_fd(loop.epoll_fd_.get(), config.extra_fd, EPOLLIN, EventSource::Ipc)) {
-    return std::nullopt;
+  if (config.extra_fd >= 0) {
+    const int flags = ::fcntl(config.extra_fd, F_GETFL, 0);
+    if (flags < 0 || (flags & O_NONBLOCK) == 0 ||
+        !add_epoll_fd(loop.epoll_fd_.get(), config.extra_fd, EPOLLIN, EventSource::Ipc)) {
+      return std::nullopt;
+    }
+    loop.extra_fd_ = config.extra_fd;
   }
   return loop;
 }
@@ -212,7 +216,14 @@ int EventLoop::run(const std::function<bool(const ReactorEvent &)> &on_event) {
         return 1;
     } else {
       for (int i = 0; i < nready && running; ++i) {
-        running = handle_event(ready[static_cast<std::size_t>(i)].data.u64, on_event, fatal_error);
+        const auto &ev = ready[static_cast<std::size_t>(i)];
+        if (static_cast<EventSource>(ev.data.u64) == EventSource::Ipc &&
+            (ev.events & (EPOLLERR | EPOLLHUP)) != 0 && extra_fd_ >= 0) {
+          (void)::epoll_ctl(epoll_fd_.get(), EPOLL_CTL_DEL, extra_fd_, nullptr);
+          extra_fd_ = -1;
+        } else {
+          running = handle_event(ev.data.u64, on_event, fatal_error);
+        }
       }
     }
   }

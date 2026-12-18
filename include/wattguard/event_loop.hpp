@@ -36,6 +36,7 @@ struct EventLoopConfig {
   bool enable_psi_triggers = true;
   std::filesystem::path kmod_device = WG_DEVICE_PATH;
   std::filesystem::path psi_root = kDefaultPsiRoot;
+  /// Non-owning borrowed fd (must be O_NONBLOCK | O_CLOEXEC and outlive EventLoop); -1 disables.
   int extra_fd = -1;
 };
 
@@ -100,6 +101,7 @@ private:
   UniqueFd psi_mem_fd_;
   UniqueFd psi_io_fd_;
   std::optional<KmodClient> kmod_;
+  int extra_fd_ = -1;
   bool degraded_kmod_ = false;
   std::vector<std::string> warnings_;
 };
