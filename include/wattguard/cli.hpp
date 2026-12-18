@@ -29,6 +29,7 @@ enum class CliCommand {
   Status,
   Watch,
   Explain,
+  Reload,
 };
 
 struct CliOptions {
@@ -37,6 +38,7 @@ struct CliOptions {
   bool dry_run = false;
   std::chrono::milliseconds interval = kDefaultWatchInterval;
   std::optional<std::filesystem::path> config_path;
+  std::optional<std::filesystem::path> socket_path;
 };
 
 struct CliParseResult {

@@ -61,11 +61,21 @@ target_link_libraries(wattguard_core
   PUBLIC PkgConfig::SYSTEMD
 )
 
-# Main executable
+# Main executables
 add_executable(wattguard
   src/main.cpp
 )
 target_link_libraries(wattguard PRIVATE wattguard_core wattguard_warnings)
+
+add_executable(wattguardd
+  src/daemon_main.cpp
+)
+target_link_libraries(wattguardd PRIVATE wattguard_core wattguard_warnings)
+
+install(TARGETS wattguard wattguardd RUNTIME DESTINATION bin)
+install(FILES config/wattguard.example.toml DESTINATION share/wattguard)
+install(FILES systemd/wattguard.service DESTINATION lib/systemd/system)
+install(FILES udev/99-wattguard.rules DESTINATION lib/udev/rules.d)
 
 # Tests (CTest)
 if(WATTGUARD_BUILD_TESTS)

@@ -9,6 +9,7 @@
 #include "wattguard/cli.hpp"
 #include "wattguard/config.hpp"
 #include "wattguard/event_loop.hpp"
+#include "wattguard/ipc.hpp"
 #include "wattguard/policy.hpp"
 #include "wattguard/version.hpp"
 
@@ -75,6 +76,27 @@ int run_explain(const wattguard::CliOptions &options) {
   return static_cast<bool>(std::cout) ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
+bool try_daemon_ipc(const wattguard::CliOptions &options, std::string_view cmd, int &exit_code) {
+  const std::filesystem::path sock =
+      options.socket_path ? *options.socket_path : wattguard::default_socket_path();
+  std::string err;
+  const std::optional<std::string> reply = wattguard::ipc_request(sock, cmd, err);
+  if (reply) {
+    const bool is_err = reply->starts_with("ERR ");
+    std::ostream &out_stream = is_err ? std::cerr : std::cout;
+    out_stream << *reply;
+    out_stream.flush();
+    exit_code = (!is_err && static_cast<bool>(out_stream)) ? EXIT_SUCCESS : EXIT_FAILURE;
+    return true;
+  }
+  if (options.socket_path || options.command == wattguard::CliCommand::Reload) {
+    std::cerr << "wattguard: daemon IPC failed (" << sock.string() << "): " << err << '\n';
+    exit_code = EXIT_FAILURE;
+    return true;
+  }
+  return false;
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -103,18 +125,29 @@ int main(int argc, char *argv[]) {
     std::cout << "wattguard " << wattguard::version() << '\n';
     return EXIT_SUCCESS;
   case wattguard::CliCommand::Status: {
+    int rc = EXIT_SUCCESS;
+    if (try_daemon_ipc(options, options.json ? "status --json" : "status", rc))
+      return rc;
     const auto telemetry = wattguard::read_system_telemetry();
-    if (options.json) {
-      std::cout << wattguard::format_telemetry_json(telemetry);
-    } else {
-      std::cout << wattguard::format_telemetry_text(telemetry);
-    }
-    return EXIT_SUCCESS;
+    std::cout << (options.json ? wattguard::format_telemetry_json(telemetry)
+                               : wattguard::format_telemetry_text(telemetry));
+    std::cout.flush();
+    return static_cast<bool>(std::cout) ? EXIT_SUCCESS : EXIT_FAILURE;
   }
   case wattguard::CliCommand::Watch:
     return run_watch(options);
-  case wattguard::CliCommand::Explain:
+  case wattguard::CliCommand::Explain: {
+    int rc = EXIT_SUCCESS;
+    if (!options.config_path && !options.dry_run &&
+        try_daemon_ipc(options, options.json ? "explain --json" : "explain", rc))
+      return rc;
     return run_explain(options);
+  }
+  case wattguard::CliCommand::Reload: {
+    int rc = EXIT_SUCCESS;
+    (void)try_daemon_ipc(options, "reload", rc);
+    return rc;
+  }
   }
   return EXIT_FAILURE;
 }

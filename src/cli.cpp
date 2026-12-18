@@ -40,14 +40,42 @@ bool try_parse_interval(std::string_view raw_val, CliOptions &opts, std::string 
   return true;
 }
 
+bool parse_socket_opt(std::span<const std::string_view> rest, std::size_t &i,
+                      std::optional<std::filesystem::path> &out, std::string &error) {
+  const std::string_view a = rest[i];
+  if (a == "--socket" || a == "-s") {
+    if (i + 1 >= rest.size() || rest[i + 1].empty()) {
+      error = "missing path for " + std::string(a);
+      return false;
+    }
+    out = std::filesystem::path(rest[++i]);
+    return true;
+  }
+  if (a.starts_with("--socket=")) {
+    const auto val = a.substr(9);
+    if (val.empty()) {
+      error = "missing path for --socket=";
+      return false;
+    }
+    out = std::filesystem::path(val);
+    return true;
+  }
+  return false;
+}
+
 CliParseResult parse_status_args(std::span<const std::string_view> rest) {
   CliOptions opts;
   opts.command = CliCommand::Status;
-  for (const std::string_view arg : rest) {
+  std::string err;
+  for (std::size_t i = 0; i < rest.size(); ++i) {
+    const std::string_view arg = rest[i];
     if (arg == "--json") {
       opts.json = true;
     } else if (arg == "--help" || arg == "-h") {
       return make_cmd(CliCommand::Help);
+    } else if (arg == "--socket" || arg == "-s" || arg.starts_with("--socket=")) {
+      if (!parse_socket_opt(rest, i, opts.socket_path, err))
+        return make_error(std::move(err));
     } else {
       return make_error("unknown option for 'status': " + std::string(arg));
     }
@@ -88,6 +116,7 @@ CliParseResult parse_explain_args(std::span<const std::string_view> rest, bool d
   CliOptions opts;
   opts.command = CliCommand::Explain;
   opts.dry_run = dry_run;
+  std::string err;
   for (std::size_t i = 0; i < rest.size(); ++i) {
     const std::string_view a = rest[i];
     if (a == "--json") {
@@ -98,8 +127,29 @@ CliParseResult parse_explain_args(std::span<const std::string_view> rest, bool d
       opts.config_path = std::filesystem::path(rest[++i]);
     } else if (a.starts_with("--config=") && a.size() > 9) {
       opts.config_path = std::filesystem::path(a.substr(9));
+    } else if (a == "--socket" || a == "-s" || a.starts_with("--socket=")) {
+      if (!parse_socket_opt(rest, i, opts.socket_path, err))
+        return make_error(std::move(err));
     } else {
       return make_error("invalid option for 'explain': " + std::string(a));
+    }
+  }
+  return make_ok(std::move(opts));
+}
+
+CliParseResult parse_reload_args(std::span<const std::string_view> rest) {
+  CliOptions opts;
+  opts.command = CliCommand::Reload;
+  std::string err;
+  for (std::size_t i = 0; i < rest.size(); ++i) {
+    const std::string_view a = rest[i];
+    if (a == "--help" || a == "-h")
+      return make_cmd(CliCommand::Help);
+    if (a == "--socket" || a == "-s" || a.starts_with("--socket=")) {
+      if (!parse_socket_opt(rest, i, opts.socket_path, err))
+        return make_error(std::move(err));
+    } else {
+      return make_error("unknown option for 'reload': " + std::string(a));
     }
   }
   return make_ok(std::move(opts));
@@ -269,6 +319,9 @@ CliParseResult parse_cli_args(std::span<const std::string_view> args) {
   if (cmd == "--dry-run") {
     return parse_explain_args(rest, true);
   }
+  if (cmd == "reload") {
+    return parse_reload_args(rest);
+  }
   return make_error("unknown command or option: " + std::string(cmd));
 }
 
@@ -401,17 +454,23 @@ std::string format_telemetry_text(const SystemTelemetry &telemetry) {
 std::string format_help(std::string_view program_name) {
   std::ostringstream out;
   out << "Usage:\n"
-      << "  " << program_name << " status [--json]\n"
+      << "  " << program_name << " status [--socket <path>] [--json]\n"
       << "  " << program_name << " watch [--interval <ms|s>] [--json]\n"
-      << "  " << program_name << " explain [--config <path>] [--json]\n"
+      << "  " << program_name << " explain [--config <path>] [--socket <path>] [--json]\n"
+      << "  " << program_name << " reload [--socket <path>]\n"
       << "  " << program_name << " --dry-run [--config <path>] [--json]\n"
       << "  " << program_name << " --help | -h\n"
       << "  " << program_name << " --version | -V\n\n"
-      << "Commands:\n  status    Print telemetry snapshot\n  watch     Continuously refresh "
-         "telemetry\n  explain   Dry-run policy evaluation\n\nOptions:\n  --json                  "
-         "Output JSON\n  -c, --config <path>     Policy TOML path\n  --dry-run               Alias "
-         "for explain\n  -i, --interval <ms|s>   Refresh interval (100ms..3600s)\n  -h, --help     "
-         "         Show help\n  -V, --version           Show version\n";
+      << "Commands:\n  status    Print telemetry snapshot (via daemon or local)\n"
+      << "  watch     Continuously refresh telemetry\n"
+      << "  explain   Dry-run policy evaluation\n"
+      << "  reload    Ask wattguardd to reload policy config\n\n"
+      << "Options:\n  --json                  Output JSON\n"
+      << "  -c, --config <path>     Policy TOML path\n"
+      << "  -s, --socket <path>     Daemon Unix socket path\n"
+      << "  --dry-run               Alias for explain\n"
+      << "  -i, --interval <ms|s>   Refresh interval (100ms..3600s)\n"
+      << "  -h, --help              Show help\n  -V, --version           Show version\n";
   return out.str();
 }
 
