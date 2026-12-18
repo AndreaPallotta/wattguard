@@ -38,6 +38,8 @@ private:
   void cleanup() noexcept;
 
   UniqueFd fd_;
+  UniqueFd dir_fd_;
+  std::string leaf_;
   std::filesystem::path socket_path_;
 };
 

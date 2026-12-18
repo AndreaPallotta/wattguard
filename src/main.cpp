@@ -76,6 +76,16 @@ int run_explain(const wattguard::CliOptions &options) {
   return static_cast<bool>(std::cout) ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
+std::string sanitize_terminal(std::string_view input) {
+  std::string out(input);
+  for (char &ch : out) {
+    const auto b = static_cast<unsigned char>(ch);
+    if ((b < 0x20U && ch != '\n' && ch != '\t') || (b >= 0x7FU && b <= 0x9FU))
+      ch = '?';
+  }
+  return out;
+}
+
 bool try_daemon_ipc(const wattguard::CliOptions &options, std::string_view cmd, int &exit_code) {
   const std::filesystem::path sock =
       options.socket_path ? *options.socket_path : wattguard::default_socket_path();
@@ -83,20 +93,15 @@ bool try_daemon_ipc(const wattguard::CliOptions &options, std::string_view cmd, 
   const std::optional<std::string> reply = wattguard::ipc_request(sock, cmd, err);
   if (reply) {
     const bool is_err = reply->starts_with("ERR ");
-    std::string safe = *reply;
-    for (char &ch : safe) {
-      const auto b = static_cast<unsigned char>(ch);
-      if ((b < 0x20U && ch != '\n' && ch != '\t') || b == 0x7FU)
-        ch = '?';
-    }
     std::ostream &out_stream = is_err ? std::cerr : std::cout;
-    out_stream << safe;
+    out_stream << sanitize_terminal(*reply);
     out_stream.flush();
     exit_code = (!is_err && static_cast<bool>(out_stream)) ? EXIT_SUCCESS : EXIT_FAILURE;
     return true;
   }
   if (options.socket_path || options.command == wattguard::CliCommand::Reload) {
-    std::cerr << "wattguard: daemon IPC failed (" << sock.string() << "): " << err << '\n';
+    std::cerr << "wattguard: daemon IPC failed (" << sanitize_terminal(sock.string())
+              << "): " << sanitize_terminal(err) << '\n';
     exit_code = EXIT_FAILURE;
     return true;
   }

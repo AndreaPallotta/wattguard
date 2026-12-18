@@ -41,6 +41,7 @@ bool wait_for_file(const std::filesystem::path &p, int timeout_ms) {
 int main() {
   const auto tmp = std::filesystem::temp_directory_path() / ("wg_ipc_" + std::to_string(getpid()));
   std::filesystem::create_directories(tmp);
+  ::chmod(tmp.c_str(), 0700);
   const auto sock = tmp / "unit.sock";
   std::string err;
   {

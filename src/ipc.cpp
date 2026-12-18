@@ -119,16 +119,21 @@ std::filesystem::path default_socket_path() {
 }
 
 IpcServer::IpcServer(IpcServer &&other) noexcept
-    : fd_(std::move(other.fd_)), socket_path_(std::move(other.socket_path_)) {
+    : fd_(std::move(other.fd_)), dir_fd_(std::move(other.dir_fd_)), leaf_(std::move(other.leaf_)),
+      socket_path_(std::move(other.socket_path_)) {
   other.socket_path_.clear();
+  other.leaf_.clear();
 }
 
 IpcServer &IpcServer::operator=(IpcServer &&other) noexcept {
   if (this != &other) {
     cleanup();
     fd_ = std::move(other.fd_);
+    dir_fd_ = std::move(other.dir_fd_);
+    leaf_ = std::move(other.leaf_);
     socket_path_ = std::move(other.socket_path_);
     other.socket_path_.clear();
+    other.leaf_.clear();
   }
   return *this;
 }
@@ -138,10 +143,15 @@ IpcServer::~IpcServer() {
 }
 
 void IpcServer::cleanup() noexcept {
-  if (fd_.valid() && !socket_path_.empty()) {
-    ::unlink(socket_path_.c_str());
-    socket_path_.clear();
+  if (fd_.valid() && dir_fd_.valid() && !leaf_.empty()) {
+    struct stat st{};
+    if (::fstatat(dir_fd_.get(), leaf_.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+        (st.st_mode & S_IFMT) == S_IFSOCK && st.st_uid == ::geteuid())
+      ::unlinkat(dir_fd_.get(), leaf_.c_str(), 0);
   }
+  leaf_.clear();
+  socket_path_.clear();
+  dir_fd_.reset();
   fd_.reset();
 }
 
@@ -153,15 +163,15 @@ std::optional<IpcServer> IpcServer::listen(const std::filesystem::path &socket_p
     return std::nullopt;
   const std::filesystem::path parent =
       socket_path.has_parent_path() ? socket_path.parent_path() : std::filesystem::path(".");
-  const UniqueFd dir_fd(::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+  UniqueFd dir_fd(::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
   struct stat dst{};
   const uid_t euid = ::geteuid();
   if (!dir_fd.valid() || ::fstat(dir_fd.get(), &dst) != 0 ||
-      (dst.st_uid != euid && dst.st_uid != 0 && (dst.st_mode & S_ISVTX) == 0)) {
+      (dst.st_uid != euid && dst.st_uid != 0) || (dst.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
     (void)set_err(error, "untrusted or missing socket directory", errno);
     return std::nullopt;
   }
-  const std::string leaf = socket_path.filename().string();
+  std::string leaf = socket_path.filename().string();
   struct stat st{};
   if (::fstatat(dir_fd.get(), leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0) {
     if ((st.st_mode & S_IFMT) != S_IFSOCK || (st.st_uid != euid && euid != 0)) {
@@ -173,15 +183,21 @@ std::optional<IpcServer> IpcServer::listen(const std::filesystem::path &socket_p
       return std::nullopt;
     }
   }
+  struct sockaddr_un proc_addr{};
+  socklen_t proc_len = 0;
+  const std::filesystem::path proc_path =
+      std::filesystem::path("/proc/self/fd") / std::to_string(dir_fd.get()) / leaf;
+  if (!fill_unix_addr(proc_path, proc_addr, proc_len, error))
+    return std::nullopt;
   UniqueFd fd(::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
   if (!fd.valid()) {
     (void)set_err(error, "socket(AF_UNIX) failed", errno);
     return std::nullopt;
   }
-  if (::bind(fd.get(), reinterpret_cast<const struct sockaddr *>(&addr), addr_len) != 0 ||
+  if (::bind(fd.get(), reinterpret_cast<const struct sockaddr *>(&proc_addr), proc_len) != 0 ||
       ::fstatat(dir_fd.get(), leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0 ||
       (st.st_mode & S_IFMT) != S_IFSOCK || st.st_uid != euid ||
-      ::chmod(socket_path.c_str(), 0660) != 0 || ::listen(fd.get(), 16) != 0) {
+      ::fchmodat(dir_fd.get(), leaf.c_str(), 0660, 0) != 0 || ::listen(fd.get(), 16) != 0) {
     const int saved = errno;
     ::unlinkat(dir_fd.get(), leaf.c_str(), 0);
     (void)set_err(error, "bind/chmod/listen failed", saved);
@@ -189,6 +205,8 @@ std::optional<IpcServer> IpcServer::listen(const std::filesystem::path &socket_p
   }
   IpcServer srv;
   srv.fd_ = std::move(fd);
+  srv.dir_fd_ = std::move(dir_fd);
+  srv.leaf_ = std::move(leaf);
   srv.socket_path_ = socket_path;
   return srv;
 }
@@ -204,10 +222,19 @@ void IpcServer::accept_and_handle(const std::function<std::string(std::string_vi
     } else {
       const Deadline dl =
           std::chrono::steady_clock::now() + std::chrono::milliseconds(io_timeout_ms);
+      struct ucred cred{};
+      socklen_t clen = sizeof(cred);
       std::string cmd, err;
-      const std::string reply = recv_bounded(client.get(), kMaxRequestBytes, true, dl, cmd, err)
-                                    ? handler(cmd)
-                                    : std::string("ERR invalid or oversized request\n");
+      const uid_t euid = ::geteuid();
+      std::string reply;
+      if (::getsockopt(client.get(), SOL_SOCKET, SO_PEERCRED, &cred, &clen) != 0 ||
+          (cred.uid != euid && cred.uid != 0)) {
+        reply = "ERR unauthorized peer\n";
+      } else {
+        reply = recv_bounded(client.get(), kMaxRequestBytes, true, dl, cmd, err)
+                    ? handler(cmd)
+                    : std::string("ERR invalid or oversized request\n");
+      }
       (void)send_all(client.get(), reply, dl, err);
     }
   }
